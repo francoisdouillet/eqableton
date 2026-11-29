@@ -65,7 +65,10 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          set -e
+          set -eo pipefail
+          # On failure, publish the failing line + last output as a public annotation
+          exec > >(tee -a "$RUNNER_TEMP/pkg.log") 2>&1
+          trap 'rc=$?; sleep 1; echo "::error title=macOS package failed at line $LINENO (exit $rc)::$(tail -n 12 "$RUNNER_TEMP/pkg.log" | tr "\n" "~")"' ERR
           A=build/PrismEQ_artefacts/Release
           VERSION=$(grep -m1 -oE 'project\(PrismEQ VERSION [0-9.]+' CMakeLists.txt | awk '{print $3}')
 
@@ -113,6 +116,9 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          set -eo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/auval.log") 2>&1
+          trap 'rc=$?; sleep 1; echo "::error title=Installer/auval failed at line $LINENO (exit $rc)::$(tail -n 12 "$RUNNER_TEMP/auval.log" | tr "\n" "~")"' ERR
           sudo installer -pkg "dist/${{ matrix.dist }}/Installer PrismEQ.pkg" -target /
           ls /Library/Audio/Plug-Ins/Components/PrismEQ.component /Library/Audio/Plug-Ins/VST3/PrismEQ.vst3
           sleep 2
