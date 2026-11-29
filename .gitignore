@@ -1,0 +1,7 @@
+build/
+JUCE/
+VST3/
+dist/
+*.exe
+*.obj
+.DS_Store
