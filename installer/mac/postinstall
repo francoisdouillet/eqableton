@@ -1,0 +1,4 @@
+#!/bin/sh
+# Make macOS (Logic, Ableton, GarageBand) notice the newly installed Audio Unit.
+killall -9 AudioComponentRegistrar 2>/dev/null
+exit 0

@@ -1,0 +1,3 @@
+* text=auto
+installer/mac/* text eol=lf
+*.yml text eol=lf

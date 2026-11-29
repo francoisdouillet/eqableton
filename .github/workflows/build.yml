@@ -1,6 +1,7 @@
 # Builds PrismEQ for Windows and macOS on GitHub's servers.
-#  - Every push / pull request: builds are downloadable from the run's "Artifacts" section.
-#  - Pushing a tag like v1.0.0: also creates a GitHub Release with the zip files attached.
+#  - Every push: builds are downloadable from the run's "Artifacts" section (GitHub login needed).
+#  - Pushing a tag like v1.0.0: creates a public Release page with PrismEQ-macOS.zip and
+#    PrismEQ-Windows.zip (no login needed - this is the link to send to friends).
 #  - "Run workflow" button (Actions tab): manual build.
 name: Build PrismEQ
 
@@ -27,10 +28,10 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
-            zip: PrismEQ-Windows.zip
+            dist: PrismEQ-Windows
           - name: macOS
             os: macos-latest
-            zip: PrismEQ-macOS.zip
+            dist: PrismEQ-macOS
 
     steps:
       - uses: actions/checkout@v4
@@ -54,42 +55,66 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $out = "dist/PrismEQ"
+          $out = "dist/${{ matrix.dist }}"
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item -Recurse build/PrismEQ_artefacts/Release/VST3/PrismEQ.vst3 $out/
           Copy-Item build/PrismEQ_artefacts/Release/Standalone/PrismEQ.exe $out/PrismEQ-Standalone.exe
-          Copy-Item README.md $out/
-          Compress-Archive -Path "$out/*" -DestinationPath "dist/${{ matrix.zip }}"
+          Copy-Item installer/windows/LISEZ-MOI.txt $out/
 
-      - name: Package (macOS)
+      - name: Package (macOS installer)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -e
           A=build/PrismEQ_artefacts/Release
-          out=dist/PrismEQ
-          mkdir -p "$out"
-          cp -R "$A/VST3/PrismEQ.vst3" "$A/AU/PrismEQ.component" "$A/Standalone/PrismEQ.app" README.md "$out/"
-          # ad-hoc signature (required on Apple Silicon; no paid Apple account needed)
-          for b in "$out/PrismEQ.vst3" "$out/PrismEQ.component" "$out/PrismEQ.app"; do
-            codesign --force --deep --sign - "$b"
-          done
-          lipo -info "$out/PrismEQ.vst3/Contents/MacOS/PrismEQ"
-          (cd dist && ditto -c -k --keepParent PrismEQ "${{ matrix.zip }}")
+          VERSION=$(grep -m1 -oE 'project\(PrismEQ VERSION [0-9.]+' CMakeLists.txt | awk '{print $3}')
 
+          # What the installer puts on the Mac (system-wide plug-in folders)
+          root=pkgroot
+          mkdir -p "$root/Library/Audio/Plug-Ins/Components" "$root/Library/Audio/Plug-Ins/VST3"
+          cp -R "$A/AU/PrismEQ.component" "$root/Library/Audio/Plug-Ins/Components/"
+          cp -R "$A/VST3/PrismEQ.vst3"    "$root/Library/Audio/Plug-Ins/VST3/"
+
+          # ad-hoc signature (required on Apple Silicon; no paid Apple account needed)
+          codesign --force --deep --sign - "$root/Library/Audio/Plug-Ins/Components/PrismEQ.component"
+          codesign --force --deep --sign - "$root/Library/Audio/Plug-Ins/VST3/PrismEQ.vst3"
+          lipo -info "$root/Library/Audio/Plug-Ins/VST3/PrismEQ.vst3/Contents/MacOS/PrismEQ"
+
+          # Stop the installer from "relocating" bundles to other copies found on the disk
+          pkgbuild --analyze --root "$root" components.plist
+          i=0
+          while /usr/libexec/PlistBuddy -c "Print :$i" components.plist >/dev/null 2>&1; do
+            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" components.plist
+            i=$((i+1))
+          done
+
+          mkdir -p scripts
+          cp installer/mac/postinstall scripts/postinstall
+          chmod +x scripts/postinstall
+
+          pkgbuild --root "$root" --component-plist components.plist --scripts scripts \
+                   --identifier com.prismaudio.prismeq --version "$VERSION" \
+                   --install-location / PrismEQ-component.pkg
+
+          out="dist/${{ matrix.dist }}"
+          mkdir -p "$out"
+          productbuild --package PrismEQ-component.pkg "$out/Installer PrismEQ.pkg"
+          cp installer/mac/LISEZ-MOI.txt "$out/"
+          ls -la "$out"
+
+      # The artifact zip directly contains the installer + guide (no zip inside a zip)
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.zip }}
-          path: dist/${{ matrix.zip }}
+          name: ${{ matrix.dist }}
+          path: dist/${{ matrix.dist }}
 
-      # Apple's official Audio Unit test (the same one Logic runs on first scan)
-      - name: Validate Audio Unit (auval)
+      # Install with the real installer, then run Apple's official Audio Unit test
+      - name: Test installer and validate Audio Unit (auval)
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          mkdir -p ~/Library/Audio/Plug-Ins/Components
-          cp -R dist/PrismEQ/PrismEQ.component ~/Library/Audio/Plug-Ins/Components/
-          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sudo installer -pkg "dist/${{ matrix.dist }}/Installer PrismEQ.pkg" -target /
+          ls /Library/Audio/Plug-Ins/Components/PrismEQ.component /Library/Audio/Plug-Ins/VST3/PrismEQ.vst3
           sleep 2
           auval -v aufx Peq1 Prsm
 
@@ -102,8 +127,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          merge-multiple: true
-      - name: Create release
+      - name: Zip and create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/*.zip --repo "${{ github.repository }}" --title "PrismEQ ${{ github.ref_name }}" --generate-notes
+        run: |
+          cd dist
+          for d in PrismEQ-macOS PrismEQ-Windows; do zip -r "$d.zip" "$d"; done
+          gh release create "${{ github.ref_name }}" PrismEQ-macOS.zip PrismEQ-Windows.zip \
+            --repo "${{ github.repository }}" --title "PrismEQ ${{ github.ref_name }}" \
+            --notes "**Mac** : téléchargez PrismEQ-macOS.zip, double-cliquez dessus, puis suivez LISEZ-MOI.txt.
+          **Windows** : téléchargez PrismEQ-Windows.zip et suivez LISEZ-MOI.txt."

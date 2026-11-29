@@ -1,0 +1,17 @@
+PrismEQ pour Windows - Installation
+===================================
+
+1. Copiez le dossier « PrismEQ.vst3 » dans :
+     C:\Program Files\Common Files\VST3
+   (Windows demande une confirmation administrateur : cliquez sur « Continuer ».)
+
+2. Ableton Live : Options > Préférences > onglet « Plug-ins »
+   - activez « Utiliser les dossiers système VST3 »
+   - cliquez sur « Rescanner »
+
+3. Dans le navigateur à gauche : « Plug-ins » > « Prism Audio » > PrismEQ.
+
+« PrismEQ-Standalone.exe » permet d'essayer l'égaliseur sans logiciel de musique.
+
+Utilisation : double-clic sur la courbe pour créer une bande, glisser les points,
+molette pour la largeur (Q), clic droit pour les options.

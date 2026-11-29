@@ -1,0 +1,55 @@
+PrismEQ pour Mac - Installation en 3 étapes
+============================================
+
+ÉTAPE 1 - Lancer l'installateur
+-------------------------------
+Double-cliquez sur « Installer PrismEQ.pkg ».
+
+Si un message dit que le fichier « ne peut pas être ouvert » ou
+« Apple n'a pas pu vérifier... » (c'est normal, le plugin est gratuit
+et n'est pas enregistré chez Apple) :
+
+  1. Cliquez sur « OK » ou « Terminé » pour fermer le message.
+  2. Ouvrez le menu Pomme (en haut à gauche) > Réglages Système.
+  3. Cliquez sur « Confidentialité et sécurité » dans la colonne de gauche.
+  4. Descendez tout en bas : à côté de « Installer PrismEQ.pkg »,
+     cliquez sur « Ouvrir quand même ».
+  5. Tapez le mot de passe du Mac si on vous le demande.
+
+(Sur les Mac plus anciens : clic droit sur le fichier > « Ouvrir » > « Ouvrir ».)
+
+
+ÉTAPE 2 - Suivre l'installateur
+-------------------------------
+Cliquez sur « Continuer », puis « Installer ».
+Tapez le mot de passe du Mac. Attendez « L'installation a réussi », puis « Fermer ».
+
+
+ÉTAPE 3 - Retrouver PrismEQ dans Ableton Live
+---------------------------------------------
+  1. Quittez Ableton s'il est ouvert, puis relancez-le.
+  2. Menu Live > Réglages (ou Préférences) > onglet « Plug-ins ».
+  3. Activez « Utiliser les Audio Units » (ou « Utiliser les dossiers système VST3 »).
+  4. Cliquez sur « Rescanner ».
+  5. Dans le navigateur à gauche : « Plug-ins » > « Prism Audio » > PrismEQ.
+     Faites-le glisser sur une piste.
+
+Dans Logic Pro ou GarageBand : PrismEQ est dans
+Effets Audio Units > Prism Audio > PrismEQ.
+
+
+UTILISATION RAPIDE
+------------------
+  - Double-clic sur la courbe : créer une bande
+  - Glisser un point          : régler fréquence et volume
+  - Molette (ou 2 doigts sur le trackpad) : largeur de la bande (Q)
+  - Clic droit sur un point   : changer le type de filtre, supprimer...
+  - Maintenir Maj en glissant : réglage précis
+
+
+DÉSINSTALLER
+------------
+Dans le Finder, menu Aller > Aller au dossier, tapez :
+  /Library/Audio/Plug-Ins
+puis supprimez « PrismEQ.component » (dossier Components)
+et « PrismEQ.vst3 » (dossier VST3).

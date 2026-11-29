@@ -10,14 +10,9 @@ Formats : **VST3** (Windows/Mac), **AU** (Mac : Logic, GarageBand), **Standalone
 Copiez `PrismEQ.vst3` dans `C:\Program Files\Common Files\VST3`, puis relancez le scan des plugins de votre DAW.
 
 ### macOS (Apple Silicon et Intel)
-1. Copiez :
-   - `PrismEQ.component` dans `~/Library/Audio/Plug-Ins/Components` (Logic, GarageBand)
-   - `PrismEQ.vst3` dans `~/Library/Audio/Plug-Ins/VST3` (Ableton, Cubase, Reaper, FL Studio…)
-2. Le plugin n'est pas signé par Apple : macOS le bloque au premier lancement. Ouvrez le Terminal et tapez :
-   ```
-   xattr -cr ~/Library/Audio/Plug-Ins/Components/PrismEQ.component ~/Library/Audio/Plug-Ins/VST3/PrismEQ.vst3
-   ```
-3. Relancez votre DAW.
+Double-cliquez sur **Installer PrismEQ.pkg** : il installe l'AU et le VST3 dans `/Library/Audio/Plug-Ins`.
+Si macOS bloque l'installateur (il n'est pas signé par Apple) : Réglages Système > Confidentialité et sécurité >
+« Ouvrir quand même ». Le guide pas à pas est dans `LISEZ-MOI.txt`, livré avec l'installateur.
 
 ## Utilisation
 | Action | Effet |
