@@ -139,6 +139,55 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
 
+### Visualisation du sidechain (30/11/2026)
+- 👂 Spectre du sidechain en orange dans l'analyseur (Pro-Q 4 : « external spectrum ») ; désactivable dans Réglages
+- 👂 « Correction dynamique (5 s) » : tracé défilant de la correction de chaque bande dynamique, dans sa couleur, avec la valeur actuelle
+  (les crêtes entre deux images sont conservées : chaque coup de sidechain apparaît)
+- ✅ Vérifié hors écran (outil `PrismEQSnapshot 0 sc`) avec un sidechain simulé : creux de −6 dB à chaque impulsion
+
+## Comparaison avec la liste officielle de Pro-Q 4 (fabfilter.com, lue le 30/11/2026)
+
+| Fonction Pro-Q 4 | PrismEQ | Remarque |
+|---|---|---|
+| 24 bandes | ✅ | |
+| EQ dynamique (Cloche et Shelf), attaque / relâchement | ✅ | aussi Tilt |
+| Filtrage du sidechain (side-chain filtering) réglable | 🟡 | automatique (filtre sur la bande) ; pas de réglage manuel |
+| Déclenchement externe (sidechain) | ✅ | + spectre et tracé de correction |
+| Spectral dynamics | ❌ | étape 10 du cahier des charges |
+| Surround / Dolby Atmos 9.1.6 | ⛔ | hors périmètre (Ableton = stéréo) |
+| EQ Sketch | ❌ | étape 10 |
+| Pente continue jusqu'à 96 dB/oct pour tous les types | 🟡 | 6–96 dB/oct par crans, coupe-bas/haut seulement |
+| Pente « Brickwall » (coupe-bas / coupe-haut) | ❌ | |
+| Instance list (voir / régler les autres instances) | ❌ | étape 11 |
+| Grand affichage interactif, sélection multiple | ✅ | |
+| M/S et L/R par bande | ✅ | |
+| Zéro latence / Naturelle / Linéaire (latence réglable) | ✅ | étape 9 |
+| Modes Character (Gentle, Warm) | ❌ | étape 10 (coloration) |
+| Spectrum Grab | ✅ | |
+| Interface redimensionnable, plein écran, échelle réglable | 🟡 | redimensionnable + « Agrandir » ; pas d'échelle en % |
+| Formes : Bell, Notch, Shelves, Cuts, Band Pass, Tilt, All Pass | ✅ | |
+| Forme Flat Tilt | ❌ | |
+| EQ Match (autre instance ou signal externe) | ❌ | étape 10 |
+| Analyseur pré / post / externe, échelle, vitesse, résolution, inclinaison, gel | ✅ | |
+| Détection de collisions | ❌ | étape 11 (entre pistes) |
+| Gain auto et échelle de gain | ✅ | |
+| Clavier piano, aimantation aux notes | ✅ | |
+| Échelles 3 / 6 / 12 / 30 dB | ✅ | |
+| Solo intelligent | ✅ | |
+| Inversion de phase | ✅ | |
+| Optimisation CPU | 🟡 | non mesurée (à ajouter au banc) |
+| Copier / coller de bandes et de presets entre instances | ✅ | bandes (presse-papiers), presets (fichiers) |
+| Surfaces de contrôle Pro Tools | ⛔ | hors périmètre (Ableton) |
+| Saisie au clavier par double-clic | ✅ | |
+| MIDI Learn (avec contrôle de la bande active) | 🟡 | via le mapping MIDI d'Ableton |
+| Graphismes accélérés GPU | ❌ | rendu logiciel JUCE |
+| Grand vumètre de sortie avec crête | ✅ | |
+| Undo / Redo, A/B | ✅ | |
+| Interpolation des paramètres (sans clics) | ✅ | |
+| Automation à l'échantillon près | 🟡 | tous les 32 échantillons (0,7 ms) ; ~20 Hz en modes FIR |
+| Aide intégrée avec bulles | 🟡 | bulles et lignes d'aide ; pas de manuel intégré |
+| Formats VST / VST3 / AU / CLAP / AAX | 🟡 | VST3 + AU + Standalone ; CLAP possible ; VST2 et AAX nécessitent des SDK sous licence |
+
 ## Bugs connus
 Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 

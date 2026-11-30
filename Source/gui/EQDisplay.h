@@ -93,8 +93,14 @@ private:
     static constexpr float kPianoHeight = 14.0f;
 
     PrismEQProcessor& proc;
-    eq::SpectrumAnalyzer pre, post;
+    eq::SpectrumAnalyzer pre, post, side;    // side = external sidechain spectrum
     display::FreqAxis axis;
+
+    // Dynamic correction history (5 s at 30 fps) per band, for the trace at the bottom
+    static constexpr int kHistory = 150;
+    std::array<std::array<float, kHistory>, kNumBands> dynHistory {};
+    int historyPos = 0;
+    void drawDynamicTrace (juce::Graphics&);
 
     std::array<bool, kNumBands> selected {};
     int primary = -1, hovered = -1, hoveredPeak = -1;

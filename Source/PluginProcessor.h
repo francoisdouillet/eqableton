@@ -94,7 +94,11 @@ public:
 
     // Analyzer data: audio thread -> GUI, lock-free
     using AnalyzerFifo = eq::AnalyzerFifo;
-    AnalyzerFifo preFifo, postFifo;
+    AnalyzerFifo preFifo, postFifo, scFifo;   // scFifo: external sidechain, for its spectrum
+
+    // Strongest dynamic correction (dB, by absolute value) of each band since the GUI last
+    // read it (exchange (0)): lets the GUI draw every dip, even between its frames.
+    std::array<std::atomic<float>, kNumBands> dynHoldDb;
     std::atomic<bool> analyzerActive { false };
     std::array<std::atomic<float>, kNumBands> dynGainDb;
     std::atomic<double> currentSampleRate { 44100.0 };

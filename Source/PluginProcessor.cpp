@@ -14,6 +14,7 @@ PrismEQProcessor::PrismEQProcessor()
     {
         bp[(size_t) b].attach (apvts, b);
         dynGainDb[(size_t) b].store (0.0f);
+        dynHoldDb[(size_t) b].store (0.0f);
     }
     outGain      = apvts.getRawParameterValue ("output");
     inGain       = apvts.getRawParameterValue ("input");
@@ -363,6 +364,7 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
         if (scL != nullptr) scDelay.process (sc, scR != nullptr ? 2 : 1, n, activeLatency);
         if (scR == nullptr) scR = scL;
     }
+    if (scL != nullptr && analyzerActive.load()) pushAnalyzer (scFifo, scL, scR != scL ? scR : nullptr, n);
 
     // Input gain
     inSmooth.setTargetValue (unityGain (inGain->load()));
@@ -431,7 +433,12 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
         }
     }
     for (int b = 0; b < kNumBands; ++b)
-        dynGainDb[(size_t) b].store ((float) bands[(size_t) b].currentDynamicDb());
+    {
+        const float d = (float) bands[(size_t) b].currentDynamicDb();
+        dynGainDb[(size_t) b].store (d);
+        float held = dynHoldDb[(size_t) b].load (std::memory_order_relaxed);
+        while (std::abs (d) > std::abs (held) && ! dynHoldDb[(size_t) b].compare_exchange_weak (held, d, std::memory_order_relaxed)) {}
+    }
 
     // Solo: listen to the region of one band (crossfaded in / out)
     {

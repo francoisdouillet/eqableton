@@ -149,6 +149,8 @@ void EQDisplay::showAnalyzerMenu()
     m.addSubMenu ("Plancher visuel", floor);
     m.addSeparator();
     m.addItem (1, u8 ("Afficher les pics (Spectrum Grab)"), true, stateInt ("anaPeaks", 1) != 0);
+    m.addItem (3, u8 ("Afficher le spectre du sidechain (orange)"), true, stateInt ("anaSide", 1) != 0);
+    m.addItem (4, u8 ("Afficher la courbe de correction dynamique"), true, stateInt ("dynTrace", 1) != 0);
     m.addItem (2, u8 ("Geler le spectre"), true, isFrozen());
 
     Component::SafePointer<EQDisplay> safe (this);
@@ -158,6 +160,8 @@ void EQDisplay::showAnalyzerMenu()
         auto& s = *safe;
         if (r == 1) s.setStateInt ("anaPeaks", s.stateInt ("anaPeaks", 1) != 0 ? 0 : 1);
         else if (r == 2) s.setFrozen (! s.isFrozen());
+        else if (r == 3) s.setStateInt ("anaSide", s.stateInt ("anaSide", 1) != 0 ? 0 : 1);
+        else if (r == 4) s.setStateInt ("dynTrace", s.stateInt ("dynTrace", 1) != 0 ? 0 : 1);
         else if (r >= 600) s.setStateInt ("anaFloor", r - 600);
         else if (r >= 500) s.setStateInt ("anaSpan", r - 500);
         else if (r >= 400) s.setStateInt ("anaTilt", r - 400);
@@ -217,6 +221,67 @@ void EQDisplay::drawPeaks (Graphics& g)
             g.setColour (Colour (0xffffd25a));
             g.drawText (s, box, Justification::centred);
         }
+    }
+}
+
+// Scrolling trace (last 5 s) of the dynamic correction of every dynamic band, in its colour:
+// shows what the threshold / sidechain actually does (each kick or bass note = a dip).
+void EQDisplay::drawDynamicTrace (Graphics& g)
+{
+    if (stateInt ("dynTrace", 1) == 0) return;
+    std::vector<int> dynBands;
+    float maxRange = 0.0f;
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        const auto& p = proc.bp[(size_t) b];
+        if (isUsed (b) && p.on->load() > 0.5f && p.dynOn->load() > 0.5f && eq::hasGain ((int) p.type->load()) && std::abs (p.dyn->load()) > 0.05f)
+        {
+            dynBands.push_back (b);
+            maxRange = jmax (maxRange, std::abs (p.dyn->load() * proc.gainScale->load() * 0.01f));
+        }
+    }
+    if (dynBands.empty()) return;
+
+    auto a = plotArea();
+    auto box = Rectangle<float> (a.getX() + 8.0f, a.getBottom() - 86.0f, jmin (320.0f, a.getWidth() * 0.4f), 62.0f);
+    g.setColour (Colour (0xd0101216));
+    g.fillRoundedRectangle (box, 5.0f);
+    g.setColour (kGridStrong);
+    g.drawRoundedRectangle (box, 5.0f, 1.0f);
+
+    auto inner = box.reduced (8.0f, 6.0f);
+    auto title = inner.removeFromTop (12.0f);
+    g.setFont (Font (FontOptions (10.5f)));
+    g.setColour (kText);
+    g.drawText (u8 ("Correction dynamique (5 s)"), title, Justification::centredLeft);
+
+    const float range = jmax (1.0f, maxRange);
+    const float zeroY = inner.getCentreY();
+    auto yOf = [&] (float dbv) { return jlimit (inner.getY(), inner.getBottom(), zeroY - dbv / range * inner.getHeight() * 0.5f); };
+    g.setColour (kGridStrong);
+    g.drawHorizontalLine (roundToInt (zeroY), inner.getX(), inner.getRight());
+    g.setColour (kText.withAlpha (0.6f));
+    g.drawText ("-" + String (range, 0) + " dB", Rectangle<float> (inner.getRight() - 50.0f, inner.getBottom() - 11.0f, 50.0f, 11.0f), Justification::centredRight);
+
+    for (size_t idx = 0; idx < dynBands.size(); ++idx)
+    {
+        const int b = dynBands[idx];
+        Path p;
+        for (int i = 0; i < kHistory; ++i)
+        {
+            const float v = dynHistory[(size_t) b][(size_t) ((historyPos + 1 + i) % kHistory)];
+            const float x = inner.getX() + inner.getWidth() * (float) i / (float) (kHistory - 1);
+            i == 0 ? p.startNewSubPath (x, yOf (v)) : p.lineTo (x, yOf (v));
+        }
+        g.setColour (bandColour (b));
+        g.strokePath (p, PathStrokeType (1.5f));
+        const float now = dynHistory[(size_t) b][(size_t) historyPos];
+        g.setFont (Font (FontOptions (10.5f, Font::bold)));
+        // current value of each band, right-aligned in the title row (up to 2 shown)
+        if (idx < 2)
+            g.drawText (String (b + 1) + " : " + fmtDb (now),
+                        Rectangle<float> (title.getRight() - 70.0f * (float) (idx + 1), title.getY(), 70.0f, 12.0f),
+                        Justification::centredRight);
     }
 }
 
@@ -686,9 +751,16 @@ void EQDisplay::timerCallback()
     const double sr = proc.currentSampleRate.load();
     pre.pull (proc.preFifo);
     post.pull (proc.postFifo);
+    side.pull (proc.scFifo);
     const auto settings = analyzerSettings();
     if (mode == 1 || mode == 3) pre.compute (sr, settings);
     if (mode == 2 || mode == 3) post.compute (sr, settings);
+    if (mode != 0 && proc.sidechainConnected.load()) side.compute (sr, settings);
+
+    // dynamic correction history: keep the strongest value of each band since the last frame
+    historyPos = (historyPos + 1) % kHistory;
+    for (int b = 0; b < kNumBands; ++b)
+        dynHistory[(size_t) b][(size_t) historyPos] = proc.dynHoldDb[(size_t) b].exchange (0.0f);
     if (! mouseInside) hoveredPeak = -1;
 
     // bands deleted elsewhere (automation, state load) leave the selection
@@ -935,6 +1007,14 @@ void EQDisplay::paint (Graphics& g)
     const int mode = (int) proc.analyzerMode->load();
     if (mode == 1 || mode == 3) drawSpectrum (g, pre, Colour (0xff8a93a3));
     if (mode == 2 || mode == 3) drawSpectrum (g, post, kAccent);
+    const bool showSide = mode != 0 && proc.sidechainConnected.load() && stateInt ("anaSide", 1) != 0;
+    if (showSide)
+    {
+        drawSpectrum (g, side, Colour (0xffff9f43));
+        g.setColour (Colour (0xffff9f43));
+        g.setFont (Font (FontOptions (11.0f, Font::bold)));
+        g.drawText ("Sidechain", Rectangle<float> (a.getRight() - 90.0f, a.getY() + 22.0f, 82.0f, 14.0f), Justification::centredRight);
+    }
     if (isFrozen() && mode != 0)
     {
         g.setColour (Colour (0xff7fd0ff));
@@ -1077,6 +1157,7 @@ void EQDisplay::paint (Graphics& g)
     }
 
     if (! draggingNodes && ! lassoActive) drawPeaks (g);
+    drawDynamicTrace (g);
 
     if (lassoActive)
     {
