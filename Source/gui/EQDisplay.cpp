@@ -44,6 +44,8 @@ void EQDisplay::showViewMenu()
     m.addItem (1, u8 ("Réinitialiser le zoom (10 Hz – 30 kHz)"), isZoomed());
     m.addItem (2, u8 ("Afficher le clavier (notes)"), true, viewFlag ("showPiano"));
     m.addItem (3, u8 ("Aimanter les fréquences aux notes"), true, viewFlag ("snapNotes"));
+    m.addSeparator();
+    m.addItem (4, u8 ("Réglages de l'analyseur…"));
 
     Component::SafePointer<EQDisplay> safe (this);
     m.showMenuAsync (PopupMenu::Options(), [safe] (int r)
@@ -52,6 +54,7 @@ void EQDisplay::showViewMenu()
         if (r == 1) { safe->axis.lo = 10.0; safe->axis.hi = 30000.0; safe->repaint(); }
         if (r == 2) safe->setViewFlag ("showPiano", ! safe->viewFlag ("showPiano"));
         if (r == 3) safe->setViewFlag ("snapNotes", ! safe->viewFlag ("snapNotes"));
+        if (r == 4) safe->showAnalyzerMenu();
     });
 }
 
@@ -86,7 +89,149 @@ double EQDisplay::yToGain (float y) const
 float EQDisplay::specToY (float db) const
 {
     auto a = plotArea();
-    return jlimit (a.getY(), a.getBottom(), jmap (db, -90.0f, 12.0f, a.getBottom(), a.getY()));
+    return jlimit (a.getY(), a.getBottom(), jmap (db, specBottomDb(), specTopDb(), a.getBottom(), a.getY()));
+}
+
+//==============================================================================
+// Analyzer settings (GUI preferences stored as properties of the saved state)
+
+int EQDisplay::stateInt (const char* name, int def) const { return (int) proc.apvts.state.getProperty (name, def); }
+void EQDisplay::setStateInt (const char* name, int v)     { proc.apvts.state.setProperty (name, v, nullptr); repaint(); }
+
+namespace
+{
+const int    kOrders[]  = { 11, 12, 13, 14 };
+const double kSmooth[]  = { 0.0, 1.0 / 12.0, 1.0 / 6.0, 1.0 / 3.0 };
+const double kTilts[]   = { 0.0, 3.0, 4.5, 6.0 };
+const float  kSpans[]   = { 60.0f, 90.0f, 120.0f };
+const float  kFloors[]  = { -1000.0f, -90.0f, -72.0f, -60.0f };
+}
+
+eq::AnalyzerSettings EQDisplay::analyzerSettings() const
+{
+    eq::AnalyzerSettings s;
+    s.order     = kOrders[jlimit (0, 3, stateInt ("anaRes", 1))];
+    s.speed     = jlimit (0, 2, stateInt ("anaSpeed", 1));
+    s.smoothOct = kSmooth[jlimit (0, 3, stateInt ("anaSmooth", 0))];
+    s.tiltDb    = kTilts[jlimit (0, 3, stateInt ("anaTilt", 2))];
+    return s;
+}
+
+float EQDisplay::specBottomDb() const { return specTopDb() - kSpans[jlimit (0, 2, stateInt ("anaSpan", 1))]; }
+float EQDisplay::specFloorDb() const  { return kFloors[jlimit (0, 3, stateInt ("anaFloor", 0))]; }
+
+void EQDisplay::showAnalyzerMenu()
+{
+    PopupMenu m, res, speed, smooth, tilt, span, floor;
+    const char* resNames[]    = { "2048 points (rapide)", "4096 points", "8192 points", "16384 points (précis)" };
+    const char* speedNames[]  = { "Rapide", "Moyenne", "Lente (moyennage)" };
+    const char* smoothNames[] = { "Aucun", "1/12 octave", "1/6 octave", "1/3 octave" };
+    const char* tiltNames[]   = { "0 dB/oct (brut)", "3 dB/oct", "4,5 dB/oct (bruit rose à plat)", "6 dB/oct" };
+    const char* spanNames[]   = { "60 dB", "90 dB", "120 dB" };
+    const char* floorNames[]  = { "Aucun", "-90 dB", "-72 dB", "-60 dB" };
+
+    for (int i = 0; i < 4; ++i) res.addItem    (100 + i, u8 (resNames[i]),    true, stateInt ("anaRes", 1) == i);
+    for (int i = 0; i < 3; ++i) speed.addItem  (200 + i, u8 (speedNames[i]),  true, stateInt ("anaSpeed", 1) == i);
+    for (int i = 0; i < 4; ++i) smooth.addItem (300 + i, u8 (smoothNames[i]), true, stateInt ("anaSmooth", 0) == i);
+    for (int i = 0; i < 4; ++i) tilt.addItem   (400 + i, u8 (tiltNames[i]),   true, stateInt ("anaTilt", 2) == i);
+    for (int i = 0; i < 3; ++i) span.addItem   (500 + i, u8 (spanNames[i]),   true, stateInt ("anaSpan", 1) == i);
+    for (int i = 0; i < 4; ++i) floor.addItem  (600 + i, u8 (floorNames[i]),  true, stateInt ("anaFloor", 0) == i);
+
+    m.addSectionHeader ("Analyseur de spectre");
+    m.addSubMenu (u8 ("Résolution (taille FFT)"), res);
+    m.addSubMenu ("Vitesse", speed);
+    m.addSubMenu (u8 ("Lissage fréquentiel"), smooth);
+    m.addSubMenu ("Inclinaison", tilt);
+    m.addSubMenu (u8 ("Échelle verticale"), span);
+    m.addSubMenu ("Plancher visuel", floor);
+    m.addSeparator();
+    m.addItem (1, u8 ("Afficher les pics (Spectrum Grab)"), true, stateInt ("anaPeaks", 1) != 0);
+    m.addItem (2, u8 ("Geler le spectre"), true, isFrozen());
+
+    Component::SafePointer<EQDisplay> safe (this);
+    m.showMenuAsync (PopupMenu::Options(), [safe] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto& s = *safe;
+        if (r == 1) s.setStateInt ("anaPeaks", s.stateInt ("anaPeaks", 1) != 0 ? 0 : 1);
+        else if (r == 2) s.setFrozen (! s.isFrozen());
+        else if (r >= 600) s.setStateInt ("anaFloor", r - 600);
+        else if (r >= 500) s.setStateInt ("anaSpan", r - 500);
+        else if (r >= 400) s.setStateInt ("anaTilt", r - 400);
+        else if (r >= 300) s.setStateInt ("anaSmooth", r - 300);
+        else if (r >= 200) s.setStateInt ("anaSpeed", r - 200);
+        else if (r >= 100) s.setStateInt ("anaRes", r - 100);
+    });
+}
+
+//==============================================================================
+// Peaks / Spectrum Grab
+
+const eq::SpectrumAnalyzer* EQDisplay::peakSource() const
+{
+    const int mode = (int) proc.analyzerMode->load();
+    if (mode == 0 || stateInt ("anaPeaks", 1) == 0) return nullptr;
+    return mode == 1 ? &pre : &post;
+}
+
+int EQDisplay::hitPeak (Point<float> pos) const
+{
+    auto* src = peakSource();
+    if (src == nullptr) return -1;
+    int best = -1;
+    float bestD = 12.0f;
+    const auto& pk = src->peaks();
+    for (int i = 0; i < (int) pk.size(); ++i)
+    {
+        const Point<float> p (freqToX (pk[(size_t) i].freq), specToY (pk[(size_t) i].db));
+        const float d = p.getDistanceFrom (pos);
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+
+void EQDisplay::drawPeaks (Graphics& g)
+{
+    auto* src = peakSource();
+    if (src == nullptr) return;
+    const auto& pk = src->peaks();
+    for (int i = 0; i < (int) pk.size(); ++i)
+    {
+        const float x = freqToX (pk[(size_t) i].freq), y = specToY (pk[(size_t) i].db);
+        const bool hot = i == hoveredPeak;
+        Path tri;
+        tri.addTriangle (x - 5.0f, y - 11.0f, x + 5.0f, y - 11.0f, x, y - 3.0f);
+        g.setColour (hot ? Colour (0xffffd25a) : Colours::white.withAlpha (0.45f));
+        g.fillPath (tri);
+        if (hot)
+        {
+            const String s = fmtFreq (pk[(size_t) i].freq) + " (" + String (display::noteName (pk[(size_t) i].freq)) + u8 (")  •  cliquer-glisser pour créer une bande");
+            g.setFont (Font (FontOptions (11.5f)));
+            const float w = 30.0f + (float) s.length() * 6.0f;
+            auto box = Rectangle<float> (x - w * 0.5f, y - 34.0f, w, 18.0f).constrainedWithin (plotArea());
+            g.setColour (Colour (0xe0101216));
+            g.fillRoundedRectangle (box, 4.0f);
+            g.setColour (Colour (0xffffd25a));
+            g.drawText (s, box, Justification::centred);
+        }
+    }
+}
+
+void EQDisplay::grabPeak (int i, const MouseEvent& e)
+{
+    auto* src = peakSource();
+    if (src == nullptr || i < 0 || i >= (int) src->peaks().size()) return;
+    const double f = src->peaks()[(size_t) i].freq;
+    const int b = createBand (f, 0.0);
+    if (b < 0) return;
+    setParam (b, "q", 4.0f);   // narrow bell, typical for taming a resonance
+    selectOnly (b);
+    // start dragging the new band right away: drag down to cut the peak
+    draggingNodes = true;
+    const auto& p = proc.bp[(size_t) b];
+    dragStart[(size_t) b] = { p.freq->load(), p.gain->load(), p.q->load() };
+    gesture (b, true);
+    ignoreUnused (e);
 }
 
 bool EQDisplay::isUsed (int b) const { return proc.bp[(size_t) b].used->load() > 0.5f; }
@@ -269,6 +414,12 @@ void EQDisplay::mouseDown (const MouseEvent& e)
         return;
     }
 
+    if (hit < 0 && ! ctrl)
+    {
+        const int pk = hitPeak (e.position);
+        if (pk >= 0) { grabPeak (pk, e); hoveredPeak = -1; return; }   // Spectrum Grab
+    }
+
     if (hit < 0)
     {
         // start a lasso; a plain click on empty space clears the selection
@@ -389,7 +540,8 @@ void EQDisplay::mouseMove (const MouseEvent& e)
     mouseInside = true;
     const int h = hitNode (e.position);
     if (h != hovered) hovered = h;
-    setMouseCursor (h >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::CrosshairCursor);
+    hoveredPeak = h < 0 ? hitPeak (e.position) : -1;
+    setMouseCursor (h >= 0 || hoveredPeak >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::CrosshairCursor);
     repaint();
 }
 
@@ -481,8 +633,10 @@ void EQDisplay::timerCallback()
     const double sr = proc.currentSampleRate.load();
     pre.pull (proc.preFifo);
     post.pull (proc.postFifo);
-    if (mode == 1 || mode == 3) pre.compute (sr);
-    if (mode == 2 || mode == 3) post.compute (sr);
+    const auto settings = analyzerSettings();
+    if (mode == 1 || mode == 3) pre.compute (sr, settings);
+    if (mode == 2 || mode == 3) post.compute (sr, settings);
+    if (! mouseInside) hoveredPeak = -1;
 
     // bands deleted elsewhere (automation, state load) leave the selection
     for (int b = 0; b < kNumBands; ++b)
@@ -564,11 +718,12 @@ void EQDisplay::drawGrid (Graphics& g)
     }
 }
 
-void EQDisplay::drawSpectrum (Graphics& g, const SpectrumAnalyzer& an, Colour c)
+void EQDisplay::drawSpectrum (Graphics& g, const eq::SpectrumAnalyzer& an, Colour c)
 {
     auto a = plotArea();
     const double sr = proc.currentSampleRate.load();
-    constexpr int N = SpectrumAnalyzer::size;
+    const int N = an.fftSize();
+    const float floorDb = specFloorDb();
     Path p;
     bool started = false;
 
@@ -579,16 +734,14 @@ void EQDisplay::drawSpectrum (Graphics& g, const SpectrumAnalyzer& an, Colour c)
         float m;
         if (b1 - b0 < 1.0)
         {
-            const int i = (int) b0;
-            const float fr = (float) (b0 - i);
-            m = an.db[(size_t) i] * (1.0f - fr) + an.db[(size_t) jmin (i + 1, N / 2)] * fr;
+            m = an.levelAt (xToFreq (x), sr);
         }
         else
         {
             m = -120.0f;
-            for (int k = (int) b0; k <= (int) b1; ++k) m = jmax (m, an.db[(size_t) k]);
+            for (int k = (int) b0; k <= (int) b1; ++k) m = jmax (m, an.dbAt (k));
         }
-        const float y = specToY (m);
+        const float y = specToY (m < floorDb ? specBottomDb() : m);
         if (! started) { p.startNewSubPath (x, y); started = true; }
         else p.lineTo (x, y);
     }
@@ -609,9 +762,7 @@ float EQDisplay::spectrumLevelAt (double freq) const
     const int mode = (int) proc.analyzerMode->load();
     if (mode == 0) return -1000.0f;
     const auto& an = (mode == 1) ? pre : post;
-    const double sr = proc.currentSampleRate.load();
-    const int k = jlimit (1, SpectrumAnalyzer::size / 2, (int) std::round (freq * SpectrumAnalyzer::size / sr));
-    return an.db[(size_t) k];
+    return an.levelAt (freq, proc.currentSampleRate.load());
 }
 
 void EQDisplay::drawReadout (Graphics& g, int b)
@@ -643,7 +794,7 @@ void EQDisplay::drawReadout (Graphics& g, int b)
 void EQDisplay::drawCursorInfo (Graphics& g)
 {
     auto a = plotArea();
-    if (! mouseInside || hovered >= 0 || draggingNodes || lassoActive || ! a.contains (mousePos)) return;
+    if (! mouseInside || hovered >= 0 || hoveredPeak >= 0 || draggingNodes || lassoActive || ! a.contains (mousePos)) return;
 
     const double f = xToFreq (mousePos.x);
     String s = fmtFreq (f) + "   " + String (display::noteName (f));
@@ -725,6 +876,12 @@ void EQDisplay::paint (Graphics& g)
     const int mode = (int) proc.analyzerMode->load();
     if (mode == 1 || mode == 3) drawSpectrum (g, pre, Colour (0xff8a93a3));
     if (mode == 2 || mode == 3) drawSpectrum (g, post, kAccent);
+    if (isFrozen() && mode != 0)
+    {
+        g.setColour (Colour (0xff7fd0ff));
+        g.setFont (Font (FontOptions (11.0f, Font::bold)));
+        g.drawText (u8 ("SPECTRE GELÉ"), Rectangle<float> (a.getX() + 8.0f, a.getY() + 22.0f, 140.0f, 14.0f), Justification::centredLeft);
+    }
 
     computeCurves();
     const float zeroY = gainToY (0.0);
@@ -822,6 +979,8 @@ void EQDisplay::paint (Graphics& g)
             g.drawText (stereoTag[stereoMode], Rectangle<float> (pos.x + r, pos.y - r - 10.0f, 12.0f, 12.0f), Justification::centred);
         }
     }
+
+    if (! draggingNodes && ! lassoActive) drawPeaks (g);
 
     if (lassoActive)
     {

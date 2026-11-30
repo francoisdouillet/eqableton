@@ -64,6 +64,17 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     };
     addAndMakeVisible (enlargeBtn);
 
+    freezeBtn.setButtonText ("Geler");
+    freezeBtn.setTooltip (u8 ("Figer le spectre pour l'examiner (l'audio n'est pas affecté)"));
+    freezeBtn.setColour (TextButton::buttonOnColourId, Colour (0xff3d7ea6));
+    freezeBtn.onClick = [this] { display.setFrozen (! display.isFrozen()); freezeBtn.setToggleState (display.isFrozen(), dontSendNotification); };
+    addAndMakeVisible (freezeBtn);
+
+    analyzerSettingsBtn.setButtonText (u8 ("Réglages"));
+    analyzerSettingsBtn.setTooltip (u8 ("Résolution, vitesse, lissage, inclinaison, échelle et plancher de l'analyseur"));
+    analyzerSettingsBtn.onClick = [this] { display.showAnalyzerMenu(); };
+    addAndMakeVisible (analyzerSettingsBtn);
+
     inAtt    = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "input", inSlider);
     outAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "output", outSlider);
     scaleAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "scale", scaleSlider);
@@ -109,15 +120,19 @@ void PrismEQEditor::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop (42).reduced (14, 8);
-    rangeBox.setBounds (top.removeFromRight (100));
-    rangeLabel.setBounds (top.removeFromRight (70));
-    top.removeFromRight (12);
-    analyzerBox.setBounds (top.removeFromRight (120));
-    analyzerLabel.setBounds (top.removeFromRight (80));
-    top.removeFromRight (16);
-    bypassBtn.setBounds (top.removeFromRight (90));
+    rangeBox.setBounds (top.removeFromRight (96));
+    rangeLabel.setBounds (top.removeFromRight (56));
     top.removeFromRight (8);
-    enlargeBtn.setBounds (top.removeFromRight (90));
+    analyzerSettingsBtn.setBounds (top.removeFromRight (74));
+    top.removeFromRight (4);
+    freezeBtn.setBounds (top.removeFromRight (58));
+    top.removeFromRight (4);
+    analyzerBox.setBounds (top.removeFromRight (112));
+    analyzerLabel.setBounds (top.removeFromRight (70));
+    top.removeFromRight (12);
+    bypassBtn.setBounds (top.removeFromRight (80));
+    top.removeFromRight (6);
+    enlargeBtn.setBounds (top.removeFromRight (80));
 
     auto bottom = r.removeFromBottom (150).reduced (10, 8);
     auto globals = bottom.removeFromRight (290);

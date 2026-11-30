@@ -13,7 +13,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 2 bis | Outils de test (banc automatique, scripts, roadmap) | P0 | ✅ | `Tests/PluginTests.cpp`, `build.ps1`, `install.ps1` |
 | 3 | EQ statique solide | P0 | ✅ 👂 | 91/91 tests ; reste la validation d'écoute et de projet dans Ableton |
 | 4 | Interface | P0 | ✅ 👂 | 108/108 tests ; gestes et rendu à valider à l'écran dans Ableton |
-| 5 | Analyseur | P0 | 🟡 | |
+| 5 | Analyseur | P0 | ✅ 👂 | 121/121 tests ; rendu et Spectrum Grab à valider à l'écran |
 | 6 | Stéréo (Stereo, L/R, M/S) | P1 | ✅ | Mesuré par le banc de test |
 | 7 | EQ dynamique | P1 | 🟡 | Attack/Release fixes, détection peak seule |
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ❌ | Seule la sauvegarde de l'état dans le projet existe |
@@ -78,9 +78,21 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ✅ Bandes Left / Right indépendantes ; Mid / Side corrects (signal centré : Side sans effet ; signal Side pur : seule la bande Side agit)
 - ✅ Configuration mono acceptée, pas de crash, bandes Right/Side ignorées
 
-### Analyseur (étape 5)
-- 🧪 FFT 4096 Hann, pré/post, transfert lock-free, pente d'affichage 4,5 dB/oct
-- ❌ Taille FFT réglable, lissage réglable, gel, curseur fréquence/note, capture de pic, plancher réglable
+### Analyseur (étape 5) — module `Source/dsp/SpectrumAnalyzer.*`
+- ✅ Taille FFT réglable 2048 / 4096 / 8192 / 16384 : sinus −6,02 dBFS lu exactement (±0,1 dB) à chaque taille
+- ✅ Fenêtre de Hann, fenêtres glissantes qui se chevauchent (~60 % à 4096 points / 48 kHz) ; erreur < 1,5 dB entre deux points FFT
+- ✅ Pré / Post / Pré+Post (paramètre « Analyseur »)
+- ✅ Inclinaison 0 / 3 / 4,5 / 6 dB/oct autour de 1 kHz (mesurée : +9 dB à 4 kHz pour 4,5 dB/oct)
+- ✅ Vitesse (lissage temporel / moyennage) rapide / moyenne / lente
+- ✅ Lissage fréquentiel 1/12, 1/6, 1/3 d'octave (bruit blanc : écart-type 3,4 → 0,4 dB)
+- ✅ Gel (Freeze) : bouton « Geler » + menu ; le spectre ne bouge plus, reprend au dégel
+- ✅ Détection des pics dominants (8 max) : précision < 1 %, aucun faux pic sur bruit blanc, lobes secondaires écartés
+- 👂 Spectrum Grab : survol d'un pic = marqueur + fréquence/note ; cliquer-glisser crée une Cloche étroite (Q 4) et la déplace
+- 👂 Échelle verticale 60 / 90 / 120 dB, plancher visuel (aucun / −90 / −72 / −60 dB)
+- ✅ Curseur : fréquence, note ± cents, niveau (depuis l'étape 4)
+- ✅ Transfert audio → interface sans blocage (file pleine : pas de débordement)
+- ℹ️ Réglages enregistrés avec le projet (propriétés de l'état) ; le gel ne l'est pas
+- ❌ Spectre externe (sidechain) et détection de collisions entre pistes : étapes 7 et 11
 
 ### EQ dynamique (étape 7)
 - ✅ Sous le seuil : 0,00 dB ; au-dessus : −12,00 dB (plage −12) — test d'acceptation du cahier des charges
@@ -101,4 +113,5 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 ## Historique
 - 29/11/2026 — v1.0.0 publiée (avant le cahier des charges).
 - 30/11/2026 — Audit validé ; étape 2 bis (banc de test) ; étape 3 (modules, 4 bugs corrigés, All Pass, entrée, bypass, état versionné) — 91/91 tests (Windows + Mac).
-- 30/11/2026 — Étape 4 : gestes conformes, sélection multiple, solo, vumètre, clavier/aimantation, zoom horizontal, agrandir — 108/108 tests.
+- 30/11/2026 — Étape 4 : gestes conformes, sélection multiple, solo, vumètre, clavier/aimantation, zoom horizontal, agrandir — 108/108 tests (Windows + Mac).
+- 30/11/2026 — Étape 5 : analyseur réglable (FFT, vitesse, lissage, inclinaison, échelle, plancher), gel, pics, Spectrum Grab — 121/121 tests.

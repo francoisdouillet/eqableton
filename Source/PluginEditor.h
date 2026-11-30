@@ -29,7 +29,7 @@ private:
     juce::Slider inSlider, outSlider, scaleSlider;
     juce::Label inLabel, outLabel, scaleLabel;
     juce::ToggleButton bypassBtn;
-    juce::TextButton enlargeBtn;
+    juce::TextButton enlargeBtn, freezeBtn, analyzerSettingsBtn;
     juce::Rectangle<int> sizeBeforeEnlarge;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> inAtt, outAtt, scaleAtt;

@@ -10,6 +10,7 @@
 #include <iostream>
 #include "../Source/dsp/FilterDesign.h"
 #include "../Source/dsp/BandSolo.h"
+#include "../Source/dsp/SpectrumAnalyzer.h"
 #include "../Source/gui/DisplayMath.h"
 
 using namespace juce;
@@ -757,6 +758,128 @@ void testSolo()
     }
 }
 
+// --- Spectrum analyzer: measured on the analysis module the GUI uses ---
+struct AnaRig
+{
+    eq::SpectrumAnalyzer an;
+    eq::AnalyzerSettings s;
+    double sr = 48000, t = 0;
+    Random rnd { 3 };
+
+    // feed `frames` GUI frames of 1600 samples (30 fps at 48 kHz) of a signal, computing after each
+    template <typename Fn>
+    void feed (int frames, Fn&& sample)
+    {
+        float buf[1600];
+        for (int f = 0; f < frames; ++f)
+        {
+            for (int i = 0; i < 1600; ++i) { buf[i] = (float) sample (t); t += 1.0 / sr; }
+            an.push (buf, 1600);
+            an.compute (sr, s);
+        }
+    }
+    static double sine (double tt, double f, double a) { return a * std::sin (2.0 * MathConstants<double>::pi * f * tt); }
+};
+
+void testAnalyzer()
+{
+    section ("Analyseur de spectre (niveau, inclinaison, pics, gel, vitesse, lissage)");
+    const double ampDb = 20.0 * std::log10 (0.5);   // -6.02 dBFS
+    for (int order = 11; order <= 14; ++order)
+    {
+        AnaRig r; r.s.order = order; r.s.tiltDb = 0;
+        const int n = 1 << order;
+        const double f = 100.0 * r.sr / n * (n / 4096.0);   // exactly on a bin, ~1.2 kHz
+        const int bin = (int) std::lround (f * n / r.sr);
+        r.feed (40, [&] (double tt) { return AnaRig::sine (tt, f, 0.5); });
+        const double lv = r.an.dbAt (bin);
+        check ("FFT " + String (n) + " : sinus -6.02 dBFS lu a " + String (f, 0) + " Hz", std::abs (lv - ampDb) < 0.1, db (lv));
+    }
+    {
+        AnaRig r; r.s.tiltDb = 0;
+        r.feed (40, [&] (double tt) { return AnaRig::sine (tt, 1000.0, 0.5); });
+        const double lv = r.an.levelAt (1000.0, r.sr);
+        check ("Sinus 1 kHz entre deux points FFT : erreur < 1.5 dB (fenetre de Hann)", lv < ampDb + 0.1 && lv > ampDb - 1.5, db (lv));
+    }
+    {
+        AnaRig r; r.s.tiltDb = 4.5;
+        const int n = r.an.fftSize();
+        const double f = std::round (4000.0 * n / r.sr) * r.sr / n;
+        r.feed (40, [&] (double tt) { return AnaRig::sine (tt, f, 0.5); });
+        const double expect = ampDb + 4.5 * std::log2 (f / 1000.0);
+        const double lv = r.an.levelAt (f, r.sr);
+        check ("Inclinaison 4.5 dB/oct : sinus a ~4 kHz affiche +9 dB", std::abs (lv - expect) < 0.1, db (lv) + " / attendu " + db (expect));
+    }
+    {
+        AnaRig r; r.s.order = 13;
+        r.feed (40, [&] (double tt) { return AnaRig::sine (tt, 100.0, 0.3) + AnaRig::sine (tt, 3000.0, 0.2) + (r.rnd.nextDouble() - 0.5) * 6e-4; });
+        const auto& pk = r.an.peaks();
+        bool has100 = false, has3k = false;
+        String list;
+        for (auto& p : pk) { list << String (p.freq, 1) << " Hz  "; has100 = has100 || std::abs (p.freq - 100.0) < 1.0; has3k = has3k || std::abs (p.freq - 3000.0) < 6.0; }
+        check ("Pics detectes : 100 Hz et 3 kHz (precision < 1 %), rien d'autre", has100 && has3k && pk.size() == 2, list);
+    }
+    {
+        int falsePeaks = 0; String where;
+        for (int order = 11; order <= 14; ++order)
+        {
+            AnaRig r; r.s.order = order;
+            r.feed (40, [&] (double) { return (r.rnd.nextDouble() - 0.5) * 0.5; });
+            falsePeaks += (int) r.an.peaks().size();
+            for (auto& p : r.an.peaks()) where << String (p.freq, 0) << " Hz (FFT " << (1 << order) << ")  ";
+        }
+        check ("Bruit blanc seul : aucun faux pic (4 tailles de FFT)", falsePeaks == 0, falsePeaks == 0 ? String ("0") : where);
+    }
+    {
+        AnaRig r;
+        r.feed (40, [&] (double tt) { return AnaRig::sine (tt, 1000.0, 0.5); });
+        const float before = r.an.levelAt (1000.0, r.sr);
+        r.an.setFrozen (true);
+        r.feed (30, [] (double) { return 0.0; });
+        const float frozen = r.an.levelAt (1000.0, r.sr);
+        r.an.setFrozen (false);
+        r.feed (30, [] (double) { return 0.0; });
+        const float after = r.an.levelAt (1000.0, r.sr);
+        check ("Gel : le spectre ne bouge plus (1 s de silence)", frozen == before, db (before) + " -> " + db (frozen));
+        check ("Degel : le spectre reprend (silence -> niveau qui chute)", after < before - 40.0f, db (after));
+    }
+    {
+        AnaRig fast, slow; fast.s.speed = 0; slow.s.speed = 2;
+        for (auto* r : { &fast, &slow })
+        {
+            r->feed (40, [&] (double tt) { return AnaRig::sine (tt, 1000.0, 0.5); });
+            r->feed (6, [] (double) { return 0.0; });
+        }
+        const float lf = fast.an.levelAt (1000.0, fast.sr), ls = slow.an.levelAt (1000.0, slow.sr);
+        check ("Vitesse : apres 0.2 s de silence, le mode lent retombe moins vite que le rapide", ls > lf + 20.0f, "lent " + db (ls) + " / rapide " + db (lf));
+    }
+    {
+        auto spread = [] (double smoothOct)
+        {
+            AnaRig r; r.s.smoothOct = smoothOct; r.s.speed = 0;
+            r.feed (20, [&] (double) { return (r.rnd.nextDouble() - 0.5) * 0.5; });
+            const int n = r.an.fftSize();
+            double sum = 0, sum2 = 0; int cnt = 0;
+            for (int k = (int) (1000.0 * n / r.sr); k <= (int) (10000.0 * n / r.sr); ++k)
+            {
+                const double v = r.an.dbAt (k) - 4.5 * std::log2 ((k * r.sr / n) / 1000.0);
+                sum += v; sum2 += v * v; ++cnt;
+            }
+            return std::sqrt (sum2 / cnt - (sum / cnt) * (sum / cnt));
+        };
+        const double raw = spread (0.0), smooth = spread (1.0 / 3.0);
+        check ("Lissage 1/3 octave : spectre de bruit nettement plus lisse", smooth < raw * 0.5, "ecart-type " + String (raw, 2) + " -> " + String (smooth, 2) + " dB");
+    }
+    {
+        eq::AnalyzerFifo fifo;
+        std::vector<float> big (100000, 0.1f);
+        fifo.push (big.data(), (int) big.size());
+        std::vector<float> out (200000);
+        const int got = fifo.pull (out.data(), (int) out.size());
+        check ("File audio -> interface pleine : pas de blocage ni debordement", got <= eq::AnalyzerFifo::capacity && got > 0, String (got) + " echantillons recus");
+    }
+}
+
 // --- Stability: open / close the real plugin window repeatedly while audio runs ---
 void testEditor()
 {
@@ -845,6 +968,7 @@ int main (int argc, char* argv[])
         testSolo();
         testDisplayMath();
         testEditor();
+        testAnalyzer();
         testDynamic();
     }
     catch (const std::exception& e)

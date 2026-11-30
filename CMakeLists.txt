@@ -43,7 +43,7 @@ target_sources(PrismEQ PRIVATE
     Source/Parameters.cpp
     Source/dsp/EQBand.cpp
     Source/gui/PrismLookAndFeel.cpp
-    Source/gui/SpectrumAnalyzer.cpp
+    Source/dsp/SpectrumAnalyzer.cpp
     Source/gui/EQDisplay.cpp
     Source/gui/BandPanel.cpp
     Source/gui/LevelMeter.cpp)
@@ -71,7 +71,7 @@ target_link_libraries(PrismEQ
 option(PRISMEQ_BUILD_TESTS "Build the PrismEQTests acceptance test host" ON)
 if (PRISMEQ_BUILD_TESTS)
     juce_add_console_app(PrismEQTests PRODUCT_NAME "PrismEQTests")
-    target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp)
+    target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp Source/dsp/SpectrumAnalyzer.cpp)
     target_compile_definitions(PrismEQTests PRIVATE
         JUCE_PLUGINHOST_VST3=1
         JUCE_MODAL_LOOPS_PERMITTED=1
@@ -83,6 +83,7 @@ if (PRISMEQ_BUILD_TESTS)
     target_link_libraries(PrismEQTests
         PRIVATE
             juce::juce_audio_processors
+            juce::juce_dsp
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)

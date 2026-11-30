@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../PluginProcessor.h"
-#include "SpectrumAnalyzer.h"
+#include "../dsp/SpectrumAnalyzer.h"
 #include "DisplayMath.h"
 
 // Interactive EQ graph: spectrum, band curves, draggable band nodes.
@@ -40,6 +40,11 @@ public:
     void deleteBand (int b);
     std::function<void (int)> onSelectionChanged;
 
+    // Analyzer
+    void showAnalyzerMenu();
+    void setFrozen (bool f) { pre.setFrozen (f); post.setFrozen (f); repaint(); }
+    bool isFrozen() const   { return post.isFrozen(); }
+
 private:
     void timerCallback() override;
     juce::Rectangle<float> plotArea() const;
@@ -60,7 +65,17 @@ private:
     void showBandMenu (int b);
     void computeCurves();
     void drawGrid (juce::Graphics&);
-    void drawSpectrum (juce::Graphics&, const SpectrumAnalyzer&, juce::Colour);
+    void drawSpectrum (juce::Graphics&, const eq::SpectrumAnalyzer&, juce::Colour);
+    void drawPeaks (juce::Graphics&);
+    eq::AnalyzerSettings analyzerSettings() const;
+    int stateInt (const char* name, int def) const;
+    void setStateInt (const char* name, int v);
+    float specTopDb() const { return 12.0f; }
+    float specBottomDb() const;
+    float specFloorDb() const;                  // levels below are not drawn (-1000 = no floor)
+    const eq::SpectrumAnalyzer* peakSource() const;
+    int hitPeak (juce::Point<float>) const;
+    void grabPeak (int peakIndex, const juce::MouseEvent&);
     void drawReadout (juce::Graphics&, int b);
     void drawCursorInfo (juce::Graphics&);
     void drawHint (juce::Graphics&);
@@ -73,11 +88,11 @@ private:
     static constexpr float kPianoHeight = 14.0f;
 
     PrismEQProcessor& proc;
-    SpectrumAnalyzer pre, post;
+    eq::SpectrumAnalyzer pre, post;
     display::FreqAxis axis;
 
     std::array<bool, kNumBands> selected {};
-    int primary = -1, hovered = -1;
+    int primary = -1, hovered = -1, hoveredPeak = -1;
 
     // dragging nodes
     bool draggingNodes = false;
