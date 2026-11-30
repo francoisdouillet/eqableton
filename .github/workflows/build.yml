@@ -55,10 +55,20 @@ jobs:
       - name: Test
         shell: bash
         run: |
+          set +e
           exe=build/PrismEQTests_artefacts/Release/PrismEQTests
           [ -f "$exe.exe" ] && exe="$exe.exe"
-          "$exe" build/PrismEQ_artefacts/Release/VST3/PrismEQ.vst3 | tee test-results.txt
+          "$exe" build/PrismEQ_artefacts/Release/VST3/PrismEQ.vst3 > test-results.txt 2>&1
+          rc=$?
+          cat test-results.txt
+          # public annotations (readable without signing in): every failed test, the summary,
+          # and the last lines when the program stopped abnormally
+          grep -F "[FAIL]" test-results.txt | head -n 20 | sed 's/^ */::error title=Test ${{ matrix.name }}::/'
           tail -n 1 test-results.txt | sed 's/^/::notice title=Tests ${{ matrix.name }}::/'
+          if [ $rc -ne 0 ] && ! grep -q "reussis" test-results.txt; then
+            echo "::error title=Tests ${{ matrix.name }} stopped (exit $rc)::$(tail -n 6 test-results.txt | tr '\n' '~')"
+          fi
+          exit $rc
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
