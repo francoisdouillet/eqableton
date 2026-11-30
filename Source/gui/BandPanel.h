@@ -8,6 +8,7 @@ public:
     explicit BandPanel (PrismEQProcessor&);
     void setBand (int b);
     void refreshEnablement();
+    void setSelectionCount (int n);   // > 1: title shows how many bands are selected
     void paint (juce::Graphics&) override;
     void resized() override;
     std::function<void()> onDelete;
@@ -18,10 +19,10 @@ private:
     using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
     PrismEQProcessor& proc;
-    int band = -1;
+    int band = -1, selCount = 0;
     juce::Label title;
     juce::ToggleButton onBtn;
-    juce::TextButton delBtn;
+    juce::TextButton soloBtn, delBtn;
     juce::ComboBox typeBox, slopeBox, stereoBox;
     juce::Slider freq, gain, q, dyn, thr;
     juce::Label lFreq, lGain, lQ, lDyn, lThr;

@@ -15,6 +15,20 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     delBtn.onClick = [this] { if (onDelete) onDelete(); };
     addAndMakeVisible (delBtn);
 
+    // Solo = listen to this band's region only (GUI state, not saved)
+    soloBtn.setButtonText ("Solo");
+    soloBtn.setClickingTogglesState (false);
+    soloBtn.setColour (TextButton::buttonOnColourId, Colour (0xffe0b341));
+    soloBtn.setColour (TextButton::textColourOnId, Colour (0xff111318));
+    soloBtn.setTooltip (u8 ("Écouter uniquement la zone de fréquences de cette bande"));
+    soloBtn.onClick = [this]
+    {
+        if (band < 0) return;
+        proc.soloBand.store (proc.soloBand.load() == band ? -1 : band);
+        refreshEnablement();
+    };
+    addAndMakeVisible (soloBtn);
+
     typeBox.addItemList (PrismEQProcessor::typeNames(), 1);
     slopeBox.addItemList (PrismEQProcessor::slopeNames(), 1);
     stereoBox.addItemList (PrismEQProcessor::stereoNames(), 1);
@@ -47,17 +61,19 @@ void BandPanel::setBand (int b)
     band = b;
 
     const bool has = b >= 0;
-    for (Component* c : std::initializer_list<Component*> { &onBtn, &delBtn, &typeBox, &slopeBox, &stereoBox, &freq, &gain, &q, &dyn, &thr })
+    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &typeBox, &slopeBox, &stereoBox, &freq, &gain, &q, &dyn, &thr })
         c->setEnabled (has);
 
     if (! has)
     {
         title.setText (u8 ("Aucune bande sélectionnée"), dontSendNotification);
+        soloBtn.setToggleState (false, dontSendNotification);
+        resized();
         repaint();
         return;
     }
 
-    title.setText ("Bande " + String (b + 1), dontSendNotification);
+    setSelectionCount (selCount);
     auto& s = proc.apvts;
     onAtt     = std::make_unique<BA> (s, PrismEQProcessor::pid (b, "on"), onBtn);
     typeAtt   = std::make_unique<CA> (s, PrismEQProcessor::pid (b, "type"), typeBox);
@@ -87,6 +103,17 @@ void BandPanel::refreshEnablement()
     dyn.setEnabled (g);
     thr.setEnabled (g && std::abs (p.dyn->load()) > 0.05f);
     slopeBox.setEnabled (eq::isCut (t));
+    soloBtn.setEnabled (eq::BandSolo::soloable (t));
+    soloBtn.setToggleState (proc.soloBand.load() == band, dontSendNotification);
+}
+
+void BandPanel::setSelectionCount (int n)
+{
+    selCount = n;
+    if (band < 0) return;
+    String s = "Bande " + String (band + 1);
+    if (n > 1) s << u8 ("  (+") << (n - 1) << u8 (" sélectionnée") << (n > 2 ? "s" : "") << ")";
+    if (title.getText() != s) title.setText (s, dontSendNotification);
 }
 
 void BandPanel::paint (Graphics& g)
@@ -103,7 +130,7 @@ void BandPanel::paint (Graphics& g)
     {
         g.setColour (kText.withAlpha (0.5f));
         g.setFont (Font (FontOptions (13.0f)));
-        g.drawText (u8 ("Double-clic : créer  •  Glisser : fréquence/gain  •  Maj : réglage fin  •  Molette : Q  •  Clic droit : options  •  Alt+clic / Suppr : effacer"),
+        g.drawText (u8 ("Double-cliquez sur la courbe pour créer une bande, puis cliquez sur son point pour la régler ici."),
                     r.withTrimmedLeft (230.0f).reduced (10.0f, 0.0f), Justification::centredLeft);
     }
 }
@@ -115,7 +142,8 @@ void BandPanel::resized()
     title.setBounds (left.removeFromTop (22));
     left.removeFromTop (6);
     auto row = left.removeFromTop (24);
-    onBtn.setBounds (row.removeFromLeft (60));
+    onBtn.setBounds (row.removeFromLeft (52));
+    soloBtn.setBounds (row.removeFromLeft (56));
     delBtn.setBounds (row.withTrimmedLeft (6));
     left.removeFromTop (6);
     typeBox.setBounds (left.removeFromTop (24));

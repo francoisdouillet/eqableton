@@ -9,6 +9,8 @@
 #include <juce_events/juce_events.h>
 #include <iostream>
 #include "../Source/dsp/FilterDesign.h"
+#include "../Source/dsp/BandSolo.h"
+#include "../Source/gui/DisplayMath.h"
 
 using namespace juce;
 
@@ -682,6 +684,141 @@ void testDynamic()
     check ("Sous le seuil (-40 dBFS) : correction ~0 dB", std::abs (low) < 0.3, db (low));
     check ("Au-dessus du seuil (-3 dBFS) : correction ~-12 dB", std::abs (high + 12.0) < 1.0, db (high));
 }
+
+// --- Solo: tested directly on the DSP module (solo is GUI state, not a host parameter) ---
+struct SoloRig
+{
+    eq::BandSolo solo;
+    double sr = 48000;
+    SoloRig() { solo.prepare (sr); }
+
+    // runs a sine through the solo for `seconds`, calling change(sampleIndex) before each 256-sample block
+    template <typename Fn>
+    AudioBuffer<float> run (double freq, double seconds, Fn&& targetAt)
+    {
+        const int n = (int) (sr * seconds);
+        AudioBuffer<float> io (2, n);
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c) io.setSample (c, i, 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * freq * i / sr));
+        for (int s = 0; s < n; s += 256)
+            solo.process (targetAt (s), io.getWritePointer (0, s), io.getWritePointer (1, s), jmin (256, n - s));
+        return io;
+    }
+
+    double gain (int type, double bandF, double testF)
+    {
+        eq::SoloTarget t; t.band = 0; t.type = type; t.freq = bandF; t.q = 2.0;
+        auto io = run (testF, 0.6, [&] (int) { return t; });
+        const int n = io.getNumSamples();
+        return 20.0 * std::log10 (io.getRMSLevel (0, n / 2, n / 2) / (0.25 / std::sqrt (2.0)));
+    }
+};
+
+void testSolo()
+{
+    section ("Solo de bande (ecoute isolee)");
+    {
+        SoloRig r;
+        auto io = r.run (1000, 0.2, [] (int) { return eq::SoloTarget(); });
+        float maxDiff = 0;
+        for (int i = 0; i < io.getNumSamples(); ++i)
+            maxDiff = jmax (maxDiff, std::abs (io.getSample (0, i) - 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / 48000.0)));
+        check ("Sans solo : signal intact (bit a bit)", maxDiff == 0.0f, "ecart " + String (maxDiff));
+    }
+    {
+        SoloRig a, b;
+        const double at = a.gain (eq::Bell, 1000, 1000), away = b.gain (eq::Bell, 1000, 100);
+        check ("Solo Cloche 1 kHz : on entend 1 kHz (~0 dB)", std::abs (at) < 0.5, db (at));
+        check ("Solo Cloche 1 kHz : 100 Hz fortement attenue", away < -20.0, db (away));
+    }
+    {
+        SoloRig a, b;
+        const double below = a.gain (eq::LowCut, 200, 50), above = b.gain (eq::LowCut, 200, 2000);
+        check ("Solo Coupe-bas 200 Hz : on entend ce qui est coupe (50 Hz ~0 dB)", std::abs (below) < 0.5, db (below));
+        check ("Solo Coupe-bas 200 Hz : 2 kHz fortement attenue", above < -30.0, db (above));
+    }
+    {
+        SoloRig a;
+        const double g = a.gain (eq::HighShelf, 5000, 12000);
+        check ("Solo Shelf aigu 5 kHz : 12 kHz audible (~0 dB)", std::abs (g) < 1.0, db (g));
+    }
+    {
+        SoloRig r;
+        eq::SoloTarget on; on.band = 0; on.type = eq::Bell; on.freq = 1000; on.q = 2.0;
+        eq::SoloTarget other = on; other.band = 1; other.freq = 1500;
+        const int t1 = 12032, t2 = 24064, t3 = 36096;
+        auto io = r.run (1000, 1.0, [&] (int s) { return s < t1 ? eq::SoloTarget() : s < t2 ? on : s < t3 ? other : eq::SoloTarget(); });
+        const double w = 2.0 * MathConstants<double>::pi * 1000.0 / 48000.0;
+        const double k1 = clickRatio (io, 0, t1 - 480, t1 + 2400, w);
+        const double k2 = clickRatio (io, 0, t2 - 480, t2 + 4800, w);
+        const double k3 = clickRatio (io, 0, t3 - 480, t3 + 2400, w);
+        check ("Solo active / change de bande / arrete : pas de clic", k1 < 1.5 && k2 < 1.5 && k3 < 1.5,
+               String (k1, 2) + " / " + String (k2, 2) + " / " + String (k3, 2));
+    }
+}
+
+// --- Stability: open / close the real plugin window repeatedly while audio runs ---
+void testEditor()
+{
+    section ("Interface : ouverture / fermeture repetee pendant le traitement audio");
+    Rig r (48000, 512);
+    r.band (0, eq::Bell, 1000, 6, 1);
+    r.band (1, eq::LowCut, 40, 0, 0.7071f, 3);
+    r.settle (0.2);
+    bool allOpened = true;
+    double tCreate = 0, tShow = 0, tLoop = 0, tAudio = 0, tClose = 0;
+    auto now = [] { return Time::getMillisecondCounterHiRes(); };
+    for (int i = 0; i < 20; ++i)
+    {
+        double t = now();
+        std::unique_ptr<AudioProcessorEditor> ed (r.p->createEditorIfNeeded());
+        tCreate += now() - t; t = now();
+        if (ed == nullptr) { allOpened = false; break; }
+        ed->addToDesktop (ComponentPeer::windowIsTemporary);
+        ed->setVisible (true);
+        tShow += now() - t; t = now();
+        MessageManager::getInstance()->runDispatchLoopUntil (40);   // lets timers / painting run
+        tLoop += now() - t; t = now();
+        r.sineGain (1000, 0.25f, 0.25f, 0.05);                       // audio while the window is open
+        tAudio += now() - t; t = now();
+        ed->setVisible (false);
+        ed.reset();
+        tClose += now() - t;
+    }
+    check ("20 ouvertures / fermetures de la fenetre sans crash", allOpened);
+    const double perOpen = (tCreate + tShow) / 20.0;
+    std::cout << "        (moyennes : creation " << String (tCreate / 20, 0) << " ms, affichage " << String (tShow / 20, 0)
+              << " ms, boucle " << String (tLoop / 20, 0) << " ms, audio " << String (tAudio / 20, 0) << " ms, fermeture " << String (tClose / 20, 0) << " ms)" << std::endl;
+    // Informational only: in this test host an EMPTY editor already takes ~0.9 s to open
+    // (VST3 view + native window creation), so absolute timings say little about PrismEQ itself.
+    std::cout << "        (info) ouverture moyenne " << String (perOpen, 0) << " ms dans ce banc ; une fenetre vide y prend ~930 ms" << std::endl;
+    const double g = r.sineGain (1000)[0];
+    check ("Audio intact apres fermeture (Bell +6 dB, pas de solo resident)", std::abs (g - 6.0) < 0.1, db (g));
+}
+
+// --- Display math used by the EQ graph (axis, zoom, notes) ---
+void testDisplayMath()
+{
+    section ("Calculs d'affichage (axe, zoom, notes)");
+    display::FreqAxis ax; ax.lo = 10; ax.hi = 30000; ax.x0 = 0; ax.width = 1000;
+    double worst = 0;
+    for (double f : { 20.0, 440.0, 1000.0, 19999.0 }) worst = jmax (worst, std::abs (ax.toFreq (ax.toX (f)) - f) / f);
+    check ("Axe : frequence -> pixel -> frequence sans perte", worst < 1e-9, String (worst));
+
+    const double x1k = ax.toX (1000.0);
+    ax.zoomAround (x1k, 0.5, 10.0, 30000.0);
+    check ("Zoom x2 autour de 1 kHz : 1 kHz reste sous la souris", std::abs (ax.toFreq (x1k) - 1000.0) < 1e-6, String (ax.toFreq (x1k), 3) + " Hz");
+    for (int i = 0; i < 30; ++i) ax.zoomAround (x1k, 0.5, 10.0, 30000.0);
+    check ("Zoom maximum : au moins une octave visible", ax.hi / ax.lo > 1.999, String (ax.hi / ax.lo, 3));
+    for (int i = 0; i < 30; ++i) ax.zoomAround (500, 2.0, 10.0, 30000.0);
+    check ("Dezoom maximum : revient a 10 Hz - 30 kHz", std::abs (ax.lo - 10.0) < 1e-6 && std::abs (ax.hi - 30000.0) < 1e-3, String (ax.lo, 2) + " - " + String (ax.hi, 0));
+
+    check ("440 Hz = A4", display::noteName (440.0) == "A4", display::noteName (440.0));
+    check ("261.63 Hz = C4 (do central)", display::noteName (261.63) == "C4", display::noteName (261.63));
+    check ("30 Hz = B0 / A#0 voisin, ecart en cents coherent", display::noteName (30.0) == "B0" && std::abs (display::centsOff (30.0)) <= 50,
+           String (display::noteName (30.0)) + " " + String (display::centsOff (30.0)) + " c");
+    check ("Aimantation : 1000 Hz -> B5 (987.77 Hz)", std::abs (display::snapToNote (1000.0) - 987.767) < 0.01, String (display::snapToNote (1000.0), 3));
+}
 } // namespace
 
 int main (int argc, char* argv[])
@@ -705,6 +842,9 @@ int main (int argc, char* argv[])
         testNaN();
         testClicks();
         testGlobal();
+        testSolo();
+        testDisplayMath();
+        testEditor();
         testDynamic();
     }
     catch (const std::exception& e)

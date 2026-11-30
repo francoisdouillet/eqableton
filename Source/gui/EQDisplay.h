@@ -2,7 +2,19 @@
 
 #include "../PluginProcessor.h"
 #include "SpectrumAnalyzer.h"
+#include "DisplayMath.h"
 
+// Interactive EQ graph: spectrum, band curves, draggable band nodes.
+//
+// Mouse / keyboard:
+//   double-click empty   create a Bell band          double-click node   band on/off
+//   drag node            frequency + gain (Q for cut/notch/pass types), Shift = fine
+//   wheel on node        Q (all selected bands if the node is selected)
+//   Ctrl+click node      add / remove from selection  drag on empty area  lasso selection
+//   Ctrl+A / Esc         select all / clear           Delete, Alt+click   delete band(s)
+//   right-click node     menu (type, slope, routing, on/off, solo, delete)
+//   right-click empty    view menu (zoom reset, piano keyboard, snap to notes)
+//   Ctrl+wheel           horizontal zoom around the mouse   Alt+wheel   scroll left / right
 class EQDisplay : public juce::Component, private juce::Timer
 {
 public:
@@ -18,9 +30,13 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    void resized() override;
 
-    void setSelected (int b);
-    int getSelected() const { return selected; }
+    // Primary band = the one shown in the band panel (-1 = none)
+    int getSelected() const { return primary; }
+    int numSelected() const;
+    void selectOnly (int b);
+    void deleteSelected();
     void deleteBand (int b);
     std::function<void (int)> onSelectionChanged;
 
@@ -35,19 +51,45 @@ private:
     double range() const;
     juce::Point<float> nodePos (int b) const;
     int hitNode (juce::Point<float>) const;
+    bool isUsed (int b) const;
     int createBand (double freq, double gain);
     void setParam (int b, const char* name, float v);
+    void setParamNoGesture (int b, const char* name, float v);
     void gesture (int b, bool begin);
+    void setPrimary (int b);
     void showBandMenu (int b);
     void computeCurves();
     void drawGrid (juce::Graphics&);
     void drawSpectrum (juce::Graphics&, const SpectrumAnalyzer&, juce::Colour);
     void drawReadout (juce::Graphics&, int b);
+    void drawCursorInfo (juce::Graphics&);
+    void drawHint (juce::Graphics&);
+    float spectrumLevelAt (double freq) const;
+    void drawPiano (juce::Graphics&);
+    void showViewMenu();
+    bool viewFlag (const char* name) const;   // GUI preferences saved with the project
+    void setViewFlag (const char* name, bool on);
+    bool isZoomed() const { return axis.lo > 10.001 || axis.hi < 29999.0; }
+    static constexpr float kPianoHeight = 14.0f;
 
     PrismEQProcessor& proc;
     SpectrumAnalyzer pre, post;
-    int selected = -1, hovered = -1, dragging = -1;
-    float startFreq = 0, startGain = 0, startQ = 1;
+    display::FreqAxis axis;
+
+    std::array<bool, kNumBands> selected {};
+    int primary = -1, hovered = -1;
+
+    // dragging nodes
+    bool draggingNodes = false;
+    struct DragStart { float freq = 0, gain = 0, q = 1; };
+    std::array<DragStart, kNumBands> dragStart {};
+
+    // lasso
+    bool lassoActive = false;
+    juce::Rectangle<float> lasso;
+
+    juce::Point<float> mousePos;
+    bool mouseInside = false;
 
     std::vector<double> colFreq;
     std::vector<float> total;

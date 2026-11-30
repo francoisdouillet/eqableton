@@ -5,6 +5,7 @@
 #include "gui/PrismLookAndFeel.h"
 #include "gui/EQDisplay.h"
 #include "gui/BandPanel.h"
+#include "gui/LevelMeter.h"
 
 class PrismEQEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -21,11 +22,15 @@ private:
     PrismLookAndFeel lnf;
     EQDisplay display;
     BandPanel panel;
+    LevelMeter meter;
+    juce::TooltipWindow tooltips { this, 700 };
     juce::ComboBox analyzerBox, rangeBox;
     juce::Label analyzerLabel, rangeLabel;
     juce::Slider inSlider, outSlider, scaleSlider;
     juce::Label inLabel, outLabel, scaleLabel;
     juce::ToggleButton bypassBtn;
+    juce::TextButton enlargeBtn;
+    juce::Rectangle<int> sizeBeforeEnlarge;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> inAtt, outAtt, scaleAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> anaAtt, rangeAtt;

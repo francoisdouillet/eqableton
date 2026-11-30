@@ -5,6 +5,7 @@
 #include "dsp/FilterDesign.h"
 #include "dsp/EQBand.h"
 #include "dsp/AnalyzerFifo.h"
+#include "dsp/BandSolo.h"
 
 class PrismEQProcessor : public juce::AudioProcessor
 {
@@ -67,6 +68,13 @@ public:
     std::array<std::atomic<float>, kNumBands> dynGainDb;
     std::atomic<double> currentSampleRate { 44100.0 };
 
+    // Band listened to in isolation (-1 = none). GUI state only: not automatable,
+    // not saved in the project (a project must never reopen in solo).
+    std::atomic<int> soloBand { -1 };
+
+    // Output peak (linear) per channel since the GUI last read it (GUI uses exchange (0)).
+    std::array<std::atomic<float>, 2> outPeak { { 0.0f, 0.0f } };
+
 private:
     void processChunk (juce::AudioBuffer<float>&, bool forceBypass);
     void process (juce::AudioBuffer<float>&, bool forceBypass);
@@ -74,6 +82,7 @@ private:
 
     juce::AudioProcessorParameter* bypassParam = nullptr;
     std::array<eq::EQBand, kNumBands> bands;
+    eq::BandSolo solo;
     double sr = 44100.0;
     juce::SmoothedValue<float> outSmooth, inSmooth;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassMix;  // 0 = processed, 1 = dry

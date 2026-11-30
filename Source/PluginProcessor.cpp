@@ -35,6 +35,7 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
     sr = sampleRate;
     currentSampleRate.store (sampleRate);
     for (auto& b : bands) b.prepare (sr);
+    solo.prepare (sr);
     dry.setSize (2, kMaxChunk);
     outSmooth.reset (sampleRate, 0.05);
     outSmooth.setCurrentAndTargetValue (Decibels::decibelsToGain (outGain->load()));
@@ -130,6 +131,22 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, bool forceBypas
     for (int b = 0; b < kNumBands; ++b)
         dynGainDb[(size_t) b].store ((float) bands[(size_t) b].currentDynamicDb());
 
+    // Solo: listen to the region of one band (crossfaded in / out)
+    {
+        eq::SoloTarget t;
+        const int sb = soloBand.load();
+        if (sb >= 0 && sb < kNumBands && bp[(size_t) sb].used->load() > 0.5f)
+        {
+            const auto& p = bp[(size_t) sb];
+            t.band = sb;
+            t.type = (int) p.type->load();
+            t.mode = (int) p.stereo->load();
+            t.freq = p.freq->load();
+            t.q    = p.q->load();
+        }
+        solo.process (t, L, R, n, 1.0 - std::exp (-(double) n / (sr * 0.015)));
+    }
+
     // Output gain
     outSmooth.setTargetValue (Decibels::decibelsToGain (outGain->load()));
     if (outSmooth.isSmoothing() || std::abs (outSmooth.getCurrentValue() - 1.0f) > 1e-6f)
@@ -154,6 +171,15 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, bool forceBypas
         for (int ch = 0; ch < nch; ++ch)
             buffer.copyFrom (ch, 0, dry, ch, 0, n);   // fully bypassed: bit-exact input
     }
+
+    // Output level meter: keep the highest peak until the GUI reads it
+    for (int ch = 0; ch < jmin (2, nch); ++ch)
+    {
+        const float pk = buffer.getMagnitude (ch, 0, n);
+        float prev = outPeak[(size_t) ch].load (std::memory_order_relaxed);
+        while (pk > prev && ! outPeak[(size_t) ch].compare_exchange_weak (prev, pk, std::memory_order_relaxed)) {}
+    }
+    if (nch == 1) outPeak[1].store (outPeak[0].load (std::memory_order_relaxed), std::memory_order_relaxed);
 
     if (analyze) pushAnalyzer (postFifo, L, R, n);
 }

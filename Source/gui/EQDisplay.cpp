@@ -16,22 +16,54 @@ EQDisplay::~EQDisplay()
     proc.analyzerActive.store (false);
 }
 
+//==============================================================================
+// Geometry
+
 Rectangle<float> EQDisplay::plotArea() const
 {
-    return getLocalBounds().toFloat().withTrimmedBottom (18.0f).withTrimmedRight (38.0f).withTrimmedLeft (2.0f).withTrimmedTop (2.0f);
+    const float bottom = 18.0f + (viewFlag ("showPiano") ? kPianoHeight : 0.0f);
+    return getLocalBounds().toFloat().withTrimmedBottom (bottom).withTrimmedRight (38.0f).withTrimmedLeft (2.0f).withTrimmedTop (2.0f);
 }
 
-float EQDisplay::freqToX (double f) const
+bool EQDisplay::viewFlag (const char* name) const
 {
-    auto a = plotArea();
-    return a.getX() + a.getWidth() * (float) (std::log (f / fMin) / std::log (fMax / fMin));
+    return (bool) proc.apvts.state.getProperty (name, false);
 }
 
-double EQDisplay::xToFreq (float x) const
+void EQDisplay::setViewFlag (const char* name, bool on)
+{
+    proc.apvts.state.setProperty (name, on, nullptr);
+    resized();
+    repaint();
+}
+
+void EQDisplay::showViewMenu()
+{
+    PopupMenu m;
+    m.addSectionHeader ("Affichage");
+    m.addItem (1, u8 ("Réinitialiser le zoom (10 Hz – 30 kHz)"), isZoomed());
+    m.addItem (2, u8 ("Afficher le clavier (notes)"), true, viewFlag ("showPiano"));
+    m.addItem (3, u8 ("Aimanter les fréquences aux notes"), true, viewFlag ("snapNotes"));
+
+    Component::SafePointer<EQDisplay> safe (this);
+    m.showMenuAsync (PopupMenu::Options(), [safe] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r == 1) { safe->axis.lo = 10.0; safe->axis.hi = 30000.0; safe->repaint(); }
+        if (r == 2) safe->setViewFlag ("showPiano", ! safe->viewFlag ("showPiano"));
+        if (r == 3) safe->setViewFlag ("snapNotes", ! safe->viewFlag ("snapNotes"));
+    });
+}
+
+void EQDisplay::resized()
 {
     auto a = plotArea();
-    return fMin * std::pow (fMax / fMin, (double) ((x - a.getX()) / a.getWidth()));
+    axis.x0 = a.getX();
+    axis.width = jmax (1.0f, a.getWidth());
 }
+
+float EQDisplay::freqToX (double f) const  { return (float) axis.toX (f); }
+double EQDisplay::xToFreq (float x) const  { return axis.toFreq (x); }
 
 double EQDisplay::range() const
 {
@@ -57,6 +89,8 @@ float EQDisplay::specToY (float db) const
     return jlimit (a.getY(), a.getBottom(), jmap (db, -90.0f, 12.0f, a.getBottom(), a.getY()));
 }
 
+bool EQDisplay::isUsed (int b) const { return proc.bp[(size_t) b].used->load() > 0.5f; }
+
 Point<float> EQDisplay::nodePos (int b) const
 {
     const auto& p = proc.bp[(size_t) b];
@@ -72,12 +106,15 @@ int EQDisplay::hitNode (Point<float> pos) const
     float bestD = 11.0f;
     for (int b = 0; b < kNumBands; ++b)
     {
-        if (proc.bp[(size_t) b].used->load() < 0.5f) continue;
+        if (! isUsed (b)) continue;
         const float d = nodePos (b).getDistanceFrom (pos);
-        if (d < bestD || (d <= 11.0f && b == selected)) { bestD = d; best = b; }
+        if (d < bestD || (d <= 11.0f && b == primary)) { bestD = d; best = b; }
     }
     return best;
 }
+
+//==============================================================================
+// Parameters
 
 void EQDisplay::setParam (int b, const char* name, float v)
 {
@@ -87,6 +124,12 @@ void EQDisplay::setParam (int b, const char* name, float v)
         p->setValueNotifyingHost (p->convertTo0to1 (v));
         p->endChangeGesture();
     }
+}
+
+void EQDisplay::setParamNoGesture (int b, const char* name, float v)
+{
+    if (auto* p = proc.apvts.getParameter (PrismEQProcessor::pid (b, name)))
+        p->setValueNotifyingHost (p->convertTo0to1 (v));
 }
 
 void EQDisplay::gesture (int b, bool begin)
@@ -99,11 +142,28 @@ void EQDisplay::gesture (int b, bool begin)
         }
 }
 
-void EQDisplay::setSelected (int b)
+//==============================================================================
+// Selection
+
+int EQDisplay::numSelected() const
 {
-    if (b == selected) return;
-    selected = b;
+    int n = 0;
+    for (int b = 0; b < kNumBands; ++b) n += (selected[(size_t) b] && isUsed (b)) ? 1 : 0;
+    return n;
+}
+
+void EQDisplay::setPrimary (int b)
+{
+    if (b == primary) return;
+    primary = b;
     if (onSelectionChanged) onSelectionChanged (b);
+}
+
+void EQDisplay::selectOnly (int b)
+{
+    selected.fill (false);
+    if (b >= 0) selected[(size_t) b] = true;
+    setPrimary (b);
     repaint();
 }
 
@@ -111,17 +171,13 @@ int EQDisplay::createBand (double f, double g)
 {
     for (int b = 0; b < kNumBands; ++b)
     {
-        if (proc.bp[(size_t) b].used->load() > 0.5f) continue;
-
-        int type = eq::Bell;
-        if (f < 25.0)        { type = eq::LowCut;  g = 0.0; }
-        else if (f > 18000.0) { type = eq::HighCut; g = 0.0; }
+        if (isUsed (b)) continue;
 
         const float sc = proc.gainScale->load() * 0.01f;
-        setParam (b, "type", (float) type);
-        setParam (b, "freq", (float) jlimit (fMin, fMax, f));
+        setParam (b, "type", (float) eq::Bell);
+        setParam (b, "freq", (float) jlimit (10.0, 30000.0, f));
         setParam (b, "gain", (float) jlimit (-30.0, 30.0, sc > 0.001f ? g / sc : 0.0));
-        setParam (b, "q", eq::isCut (type) ? 0.7071f : 1.0f);
+        setParam (b, "q", 1.0f);
         setParam (b, "slope", 1.0f);
         setParam (b, "stereo", 0.0f);
         setParam (b, "dyn", 0.0f);
@@ -136,16 +192,26 @@ int EQDisplay::createBand (double f, double g)
 void EQDisplay::deleteBand (int b)
 {
     if (b < 0) return;
+    if (proc.soloBand.load() == b) proc.soloBand.store (-1);
     setParam (b, "used", 0.0f);
-    if (selected == b) setSelected (-1);
+    selected[(size_t) b] = false;
+    if (primary == b) setPrimary (-1);
     if (hovered == b) hovered = -1;
     repaint();
+}
+
+void EQDisplay::deleteSelected()
+{
+    for (int b = 0; b < kNumBands; ++b)
+        if (selected[(size_t) b] && isUsed (b)) deleteBand (b);
+    if (primary >= 0 && ! isUsed (primary)) setPrimary (-1);
 }
 
 void EQDisplay::showBandMenu (int b)
 {
     const auto& p = proc.bp[(size_t) b];
     const int type = (int) p.type->load(), slope = (int) p.slope->load(), mode = (int) p.stereo->load();
+    const int nSel = numSelected();
 
     PopupMenu m, types, slopes, st;
     for (int i = 0; i < PrismEQProcessor::typeNames().size(); ++i)   types.addItem (100 + i, PrismEQProcessor::typeNames()[i], true, i == type);
@@ -158,7 +224,10 @@ void EQDisplay::showBandMenu (int b)
     m.addSubMenu (u8 ("Placement stéréo"), st);
     m.addSeparator();
     m.addItem (1, p.on->load() > 0.5f ? u8 ("Désactiver (bypass)") : u8 ("Activer"));
+    m.addItem (4, u8 ("Solo (écoute isolée)"), eq::BandSolo::soloable (type), proc.soloBand.load() == b);
     m.addItem (2, "Supprimer");
+    if (nSel > 1 && selected[(size_t) b])
+        m.addItem (3, u8 ("Supprimer les ") + String (nSel) + u8 (" bandes sélectionnées"));
 
     Component::SafePointer<EQDisplay> safe (this);
     m.showMenuAsync (PopupMenu::Options(), [safe, b] (int r)
@@ -170,78 +239,164 @@ void EQDisplay::showBandMenu (int b)
         else if (r >= 100) self.setParam (b, "type", (float) (r - 100));
         else if (r == 1)   self.setParam (b, "on", self.proc.bp[(size_t) b].on->load() > 0.5f ? 0.0f : 1.0f);
         else if (r == 2)   self.deleteBand (b);
+        else if (r == 3)   self.deleteSelected();
+        else if (r == 4)   self.proc.soloBand.store (self.proc.soloBand.load() == b ? -1 : b);
         self.repaint();
     });
 }
+
+//==============================================================================
+// Mouse
 
 void EQDisplay::mouseDown (const MouseEvent& e)
 {
     grabKeyboardFocus();
     const int hit = hitNode (e.position);
+    const bool ctrl = e.mods.isCommandDown();
 
     if (e.mods.isPopupMenu())
     {
-        if (hit >= 0) { setSelected (hit); showBandMenu (hit); }
+        if (hit >= 0)
+        {
+            if (! selected[(size_t) hit]) selectOnly (hit);
+            else setPrimary (hit);
+            showBandMenu (hit);
+        }
+        else
+        {
+            showViewMenu();
+        }
         return;
     }
-    if (hit < 0) { setSelected (-1); return; }
+
+    if (hit < 0)
+    {
+        // start a lasso; a plain click on empty space clears the selection
+        if (! ctrl) selectOnly (-1);
+        lassoActive = true;
+        lasso = Rectangle<float> (e.position, e.position);
+        return;
+    }
 
     if (e.mods.isAltDown()) { deleteBand (hit); return; }
 
-    setSelected (hit);
-    dragging = hit;
-    const auto& p = proc.bp[(size_t) hit];
-    startFreq = p.freq->load();
-    startGain = p.gain->load();
-    startQ    = p.q->load();
-    gesture (hit, true);
+    if (ctrl)
+    {
+        // toggle in / out of the selection
+        selected[(size_t) hit] = ! selected[(size_t) hit];
+        if (selected[(size_t) hit]) setPrimary (hit);
+        else if (primary == hit)
+        {
+            int next = -1;
+            for (int b = 0; b < kNumBands; ++b) if (selected[(size_t) b] && isUsed (b)) { next = b; break; }
+            setPrimary (next);
+        }
+        repaint();
+        if (! selected[(size_t) hit]) return;
+    }
+    else if (! selected[(size_t) hit])
+    {
+        selectOnly (hit);
+    }
+    else
+    {
+        setPrimary (hit);   // keep the multi-selection to drag it as a group
+    }
+
+    // start dragging every selected band
+    draggingNodes = true;
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        if (! selected[(size_t) b] || ! isUsed (b)) continue;
+        const auto& p = proc.bp[(size_t) b];
+        dragStart[(size_t) b] = { p.freq->load(), p.gain->load(), p.q->load() };
+        gesture (b, true);
+    }
 }
 
 void EQDisplay::mouseDrag (const MouseEvent& e)
 {
-    if (dragging < 0) return;
+    mousePos = e.position;
+
+    if (lassoActive)
+    {
+        lasso = Rectangle<float> (e.mouseDownPosition, e.position);
+        repaint();
+        return;
+    }
+    if (! draggingNodes) return;
+
     const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
     const auto d = (e.position - e.mouseDownPosition) * fine;
-    const int b = dragging;
-    const int type = (int) proc.bp[(size_t) b].type->load();
+    const float sc = proc.gainScale->load() * 0.01f;
+    // vertical pixels -> dB of displayed gain (linear axis)
+    const double dbPerPixel = 2.0 * range() / jmax (1.0f, plotArea().getHeight());
 
-    auto set = [this, b] (const char* n, float v)
+    for (int b = 0; b < kNumBands; ++b)
     {
-        if (auto* p = proc.apvts.getParameter (PrismEQProcessor::pid (b, n)))
-            p->setValueNotifyingHost (p->convertTo0to1 (v));
-    };
+        if (! selected[(size_t) b] || ! isUsed (b)) continue;
+        const auto& s = dragStart[(size_t) b];
+        const int type = (int) proc.bp[(size_t) b].type->load();
 
-    set ("freq", (float) jlimit (fMin, fMax, xToFreq (freqToX (startFreq) + d.x)));
-
-    if (eq::hasGain (type))
-    {
-        const float sc = proc.gainScale->load() * 0.01f;
-        const double disp = yToGain (gainToY (startGain * sc) + d.y);
-        set ("gain", (float) jlimit (-30.0, 30.0, sc > 0.001f ? disp / sc : (double) startGain));
-    }
-    else
-    {
-        set ("q", (float) jlimit (0.025, 40.0, startQ * std::pow (2.0, -d.y / 40.0)));
+        double f = jlimit (10.0, 30000.0, xToFreq (freqToX (s.freq) + d.x));
+        if (viewFlag ("snapNotes") && ! e.mods.isShiftDown()) f = jlimit (10.0, 30000.0, display::snapToNote (f));
+        setParamNoGesture (b, "freq", (float) f);
+        if (eq::hasGain (type))
+        {
+            const double dispDelta = -d.y * dbPerPixel;
+            setParamNoGesture (b, "gain", (float) jlimit (-30.0, 30.0, sc > 0.001f ? s.gain + dispDelta / sc : (double) s.gain));
+        }
+        else
+        {
+            setParamNoGesture (b, "q", (float) jlimit (0.025, 40.0, s.q * std::pow (2.0, -d.y / 40.0)));
+        }
     }
     repaint();
 }
 
-void EQDisplay::mouseUp (const MouseEvent&)
+void EQDisplay::mouseUp (const MouseEvent& e)
 {
-    if (dragging >= 0) gesture (dragging, false);
-    dragging = -1;
+    if (draggingNodes)
+    {
+        for (int b = 0; b < kNumBands; ++b)
+            if (selected[(size_t) b] && isUsed (b)) gesture (b, false);
+        draggingNodes = false;
+    }
+
+    if (lassoActive)
+    {
+        lassoActive = false;
+        if (lasso.getWidth() > 3.0f || lasso.getHeight() > 3.0f)
+        {
+            const bool add = e.mods.isCommandDown();
+            if (! add) selected.fill (false);
+            int first = -1;
+            for (int b = 0; b < kNumBands; ++b)
+                if (isUsed (b) && lasso.contains (nodePos (b)))
+                {
+                    selected[(size_t) b] = true;
+                    if (first < 0) first = b;
+                }
+            if (primary < 0 || ! selected[(size_t) primary]) setPrimary (first);
+        }
+        repaint();
+    }
 }
 
 void EQDisplay::mouseMove (const MouseEvent& e)
 {
+    mousePos = e.position;
+    mouseInside = true;
     const int h = hitNode (e.position);
-    if (h != hovered) { hovered = h; repaint(); }
-    setMouseCursor (h >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+    if (h != hovered) hovered = h;
+    setMouseCursor (h >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::CrosshairCursor);
+    repaint();
 }
 
 void EQDisplay::mouseExit (const MouseEvent&)
 {
     hovered = -1;
+    mouseInside = false;
     repaint();
 }
 
@@ -249,28 +404,71 @@ void EQDisplay::mouseDoubleClick (const MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) return;
     const int hit = hitNode (e.position);
-    if (hit >= 0) { deleteBand (hit); return; }
+    if (hit >= 0)
+    {
+        // double-click on a node switches the band on / off
+        setParam (hit, "on", proc.bp[(size_t) hit].on->load() > 0.5f ? 0.0f : 1.0f);
+        return;
+    }
     if (! plotArea().contains (e.position)) return;
 
-    const int b = createBand (xToFreq (e.position.x), yToGain (e.position.y));
-    if (b >= 0) setSelected (b);
+    double f = xToFreq (e.position.x);
+    if (viewFlag ("snapNotes")) f = display::snapToNote (f);
+    const int b = createBand (f, yToGain (e.position.y));
+    if (b >= 0) selectOnly (b);
 }
 
-void EQDisplay::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w)
+void EQDisplay::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
 {
-    const int b = hovered >= 0 ? hovered : selected;
-    if (b < 0) return;
-    const float q = proc.bp[(size_t) b].q->load();
     const float delta = w.deltaY != 0.0f ? w.deltaY : w.deltaX;
-    setParam (b, "q", jlimit (0.025f, 40.0f, q * std::pow (2.0f, delta * 1.5f)));
+
+    if (e.mods.isCommandDown())   // horizontal zoom around the mouse
+    {
+        axis.zoomAround (e.position.x, std::pow (2.0, -delta * 1.5), 10.0, 30000.0);
+        repaint();
+        return;
+    }
+    if (e.mods.isAltDown())       // scroll the zoomed view
+    {
+        axis.pan (-delta * 150.0, 10.0, 30000.0);
+        repaint();
+        return;
+    }
+    const float factor = std::pow (2.0f, delta * 1.5f);
+
+    auto changeQ = [&] (int b)
+    {
+        setParam (b, "q", jlimit (0.025f, 40.0f, proc.bp[(size_t) b].q->load() * factor));
+    };
+
+    if (hovered >= 0 && ! selected[(size_t) hovered]) changeQ (hovered);
+    else if (hovered >= 0 || numSelected() > 0)
+    {
+        for (int b = 0; b < kNumBands; ++b)
+            if (selected[(size_t) b] && isUsed (b)) changeQ (b);
+    }
     repaint();
 }
 
 bool EQDisplay::keyPressed (const KeyPress& k)
 {
-    if ((k == KeyPress::deleteKey || k == KeyPress::backspaceKey) && selected >= 0)
+    if (k == KeyPress::deleteKey || k == KeyPress::backspaceKey)
     {
-        deleteBand (selected);
+        if (numSelected() == 0) return false;
+        deleteSelected();
+        return true;
+    }
+    if (k == KeyPress ('a', ModifierKeys::commandModifier, 0))
+    {
+        for (int b = 0; b < kNumBands; ++b) selected[(size_t) b] = isUsed (b);
+        if (primary < 0)
+            for (int b = 0; b < kNumBands; ++b) if (selected[(size_t) b]) { setPrimary (b); break; }
+        repaint();
+        return true;
+    }
+    if (k == KeyPress::escapeKey)
+    {
+        selectOnly (-1);
         return true;
     }
     return false;
@@ -286,10 +484,15 @@ void EQDisplay::timerCallback()
     if (mode == 1 || mode == 3) pre.compute (sr);
     if (mode == 2 || mode == 3) post.compute (sr);
 
-    if (selected >= 0 && proc.bp[(size_t) selected].used->load() < 0.5f)
-        setSelected (-1);
+    // bands deleted elsewhere (automation, state load) leave the selection
+    for (int b = 0; b < kNumBands; ++b)
+        if (selected[(size_t) b] && ! isUsed (b)) selected[(size_t) b] = false;
+    if (primary >= 0 && ! isUsed (primary)) setPrimary (-1);
     repaint();
 }
+
+//==============================================================================
+// Drawing
 
 void EQDisplay::computeCurves()
 {
@@ -330,21 +533,23 @@ void EQDisplay::drawGrid (Graphics& g)
     g.fillRect (a);
 
     g.setFont (Font (FontOptions (11.0f)));
-    for (double dec = 10.0; dec <= 10000.0; dec *= 10.0)
+    for (double dec = 1.0; dec <= 10000.0; dec *= 10.0)
         for (int m = 1; m <= 9; ++m)
         {
             const double f = dec * m;
-            if (f < fMin || f > fMax) continue;
+            if (f < axis.lo || f > axis.hi) continue;
             const float x = freqToX (f);
             g.setColour (m == 1 ? kGridStrong : kGrid);
             g.drawVerticalLine (roundToInt (x), a.getY(), a.getBottom());
         }
     for (double f : { 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0 })
     {
+        if (f < axis.lo || f > axis.hi) continue;
         const float x = freqToX (f);
         g.setColour (kText.withAlpha (0.7f));
         const String s = f >= 1000.0 ? String ((int) (f / 1000.0)) + "k" : String ((int) f);
-        g.drawText (s, Rectangle<float> (x - 20.0f, a.getBottom() + 2.0f, 40.0f, 14.0f), Justification::centred);
+        const float labelY = a.getBottom() + 2.0f + (viewFlag ("showPiano") ? kPianoHeight : 0.0f);
+        g.drawText (s, Rectangle<float> (x - 20.0f, labelY, 40.0f, 14.0f), Justification::centred);
     }
 
     const double r = range();
@@ -399,15 +604,27 @@ void EQDisplay::drawSpectrum (Graphics& g, const SpectrumAnalyzer& an, Colour c)
     g.strokePath (p, PathStrokeType (1.0f));
 }
 
+float EQDisplay::spectrumLevelAt (double freq) const
+{
+    const int mode = (int) proc.analyzerMode->load();
+    if (mode == 0) return -1000.0f;
+    const auto& an = (mode == 1) ? pre : post;
+    const double sr = proc.currentSampleRate.load();
+    const int k = jlimit (1, SpectrumAnalyzer::size / 2, (int) std::round (freq * SpectrumAnalyzer::size / sr));
+    return an.db[(size_t) k];
+}
+
 void EQDisplay::drawReadout (Graphics& g, int b)
 {
     const auto& p = proc.bp[(size_t) b];
     const int type = (int) p.type->load();
-    String s = fmtFreq (p.freq->load());
+    const double f = p.freq->load();
+    String s = fmtFreq (f) + " (" + String (display::noteName (f)) + ")";
     if (eq::hasGain (type)) s << "   " << fmtDb (p.gain->load());
     s << "   Q " << String (p.q->load(), 2);
     const float dyn = proc.dynGainDb[(size_t) b].load();
     if (std::abs (dyn) > 0.05f) s << "   dyn " << fmtDb (dyn);
+    if (p.on->load() < 0.5f) s << u8 ("   (désactivée)");
 
     auto pos = nodePos (b);
     g.setFont (Font (FontOptions (12.0f)));
@@ -423,10 +640,84 @@ void EQDisplay::drawReadout (Graphics& g, int b)
     g.drawText (s, box, Justification::centred);
 }
 
+void EQDisplay::drawCursorInfo (Graphics& g)
+{
+    auto a = plotArea();
+    if (! mouseInside || hovered >= 0 || draggingNodes || lassoActive || ! a.contains (mousePos)) return;
+
+    const double f = xToFreq (mousePos.x);
+    String s = fmtFreq (f) + "   " + String (display::noteName (f));
+    const int cents = display::centsOff (f);
+    if (cents != 0) s << (cents > 0 ? " +" : " ") << cents << " c";
+    s << "   " << fmtDb (yToGain (mousePos.y));
+    const float lvl = spectrumLevelAt (f);
+    if (lvl > -200.0f) s << "   spectre " << String (lvl, 0) << " dB";
+
+    g.setColour (Colours::white.withAlpha (0.12f));
+    g.drawVerticalLine (roundToInt (mousePos.x), a.getY(), a.getBottom());
+
+    g.setFont (Font (FontOptions (11.5f)));
+    g.setColour (kText);
+    g.drawText (s, Rectangle<float> (a.getX() + 8.0f, a.getY() + 4.0f, 420.0f, 16.0f), Justification::centredLeft);
+}
+
+void EQDisplay::drawHint (Graphics& g)
+{
+    if (! mouseInside) return;
+    auto a = plotArea();
+    String s;
+    if (hovered >= 0)
+        s = u8 ("Glisser : fréquence/gain  •  Maj : fin  •  Molette : Q  •  Double-clic : on/off  •  Ctrl+clic : sélection  •  Clic droit : options  •  Alt+clic : supprimer");
+    else
+        s = u8 ("Double-clic : nouvelle bande  •  Glisser : lasso  •  Ctrl+A : tout  •  Suppr : effacer  •  Ctrl+molette : zoom  •  Alt+molette : défiler  •  Clic droit : affichage");
+
+    g.setFont (Font (FontOptions (11.0f)));
+    g.setColour (kText.withAlpha (0.55f));
+    g.drawText (s, Rectangle<float> (a.getX() + 8.0f, a.getBottom() - 18.0f, a.getWidth() - 16.0f, 16.0f), Justification::centredLeft);
+}
+
+void EQDisplay::drawPiano (Graphics& g)
+{
+    if (! viewFlag ("showPiano")) return;
+    auto a = plotArea();
+    Rectangle<float> strip (a.getX(), a.getBottom() + 1.0f, a.getWidth(), kPianoHeight - 2.0f);
+    Graphics::ScopedSaveState clip (g);
+    g.reduceClipRegion (strip.toNearestInt());
+    g.setColour (Colour (0xff0c0e12));
+    g.fillRect (strip);
+
+    const int m0 = (int) std::floor (display::freqToMidi (axis.lo)), m1 = (int) std::ceil (display::freqToMidi (axis.hi));
+    for (int m = m0; m <= m1; ++m)
+    {
+        const float x0 = freqToX (display::midiToFreq (m - 0.5)), x1 = freqToX (display::midiToFreq (m + 0.5));
+        if (x1 < strip.getX() || x0 > strip.getRight()) continue;
+        auto key = Rectangle<float>::leftTopRightBottom (jmax (x0, strip.getX()), strip.getY(), jmin (x1, strip.getRight()), strip.getBottom());
+        const bool black = display::isBlackKey (m);
+        g.setColour (black ? Colour (0xff1b1e25) : Colour (0xffc9ced8));
+        g.fillRect (key.reduced (key.getWidth() > 3.0f ? 0.5f : 0.0f, 0.0f));
+        if (m % 12 == 0 && key.getWidth() > 2.0f)   // mark every C
+        {
+            g.setColour (kAccent);
+            g.fillRect (key.withHeight (2.0f));
+        }
+    }
+    // keys under each band's frequency
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        if (! isUsed (b)) continue;
+        const double f = proc.bp[(size_t) b].freq->load();
+        const int m = (int) std::lround (display::freqToMidi (f));
+        const float x0 = freqToX (display::midiToFreq (m - 0.5)), x1 = freqToX (display::midiToFreq (m + 0.5));
+        g.setColour (bandColour (b).withAlpha (0.85f));
+        g.fillRect (Rectangle<float>::leftTopRightBottom (x0, strip.getY(), jmax (x0 + 2.0f, x1), strip.getBottom()));
+    }
+}
+
 void EQDisplay::paint (Graphics& g)
 {
     g.fillAll (kBg);
     drawGrid (g);
+    drawPiano (g);
     auto a = plotArea();
     g.saveState();
     g.reduceClipRegion (a.toNearestInt());
@@ -447,7 +738,7 @@ void EQDisplay::paint (Graphics& g)
         const auto& v = bandCurve[(size_t) b];
         if (v.empty()) continue;
         const bool on = proc.bp[(size_t) b].on->load() > 0.5f;
-        const bool focus = b == selected || b == hovered;
+        const bool focus = selected[(size_t) b] || b == hovered;
         Path p;
         p.startNewSubPath (colX (0), clampY (v[0]));
         for (int c = 1; c < cols; ++c) p.lineTo (colX (c), clampY (v[(size_t) c]));
@@ -490,7 +781,8 @@ void EQDisplay::paint (Graphics& g)
         const auto pos = nodePos (b);
         const bool on = p.on->load() > 0.5f;
         const Colour col = on ? bandColour (b) : Colour (0xff6b7280);
-        const float r = (b == selected || b == hovered) ? 8.5f : 7.0f;
+        const bool isSel = selected[(size_t) b];
+        const float r = (isSel || b == hovered) ? 8.5f : 7.0f;
 
         const float dyn = proc.dynGainDb[(size_t) b].load();
         if (std::abs (dyn) > 0.05f && eq::hasGain ((int) p.type->load()))
@@ -500,14 +792,25 @@ void EQDisplay::paint (Graphics& g)
             g.drawLine (pos.x, pos.y, pos.x, y2, 3.0f);
         }
 
-        g.setColour (col.withAlpha (on ? 0.95f : 0.6f));
-        g.fillEllipse (pos.x - r, pos.y - r, r * 2.0f, r * 2.0f);
-        if (b == selected)
+        if (on)
         {
-            g.setColour (Colours::white);
+            g.setColour (col.withAlpha (0.95f));
+            g.fillEllipse (pos.x - r, pos.y - r, r * 2.0f, r * 2.0f);
+        }
+        else
+        {
+            // switched-off band: hollow node
+            g.setColour (kPlot);
+            g.fillEllipse (pos.x - r, pos.y - r, r * 2.0f, r * 2.0f);
+            g.setColour (col);
+            g.drawEllipse (pos.x - r + 1.0f, pos.y - r + 1.0f, r * 2.0f - 2.0f, r * 2.0f - 2.0f, 1.5f);
+        }
+        if (isSel)
+        {
+            g.setColour (b == primary ? Colours::white : Colours::white.withAlpha (0.55f));
             g.drawEllipse (pos.x - r - 2.5f, pos.y - r - 2.5f, (r + 2.5f) * 2.0f, (r + 2.5f) * 2.0f, 1.5f);
         }
-        g.setColour (Colour (0xff111318));
+        g.setColour (on ? Colour (0xff111318) : col);
         g.setFont (Font (FontOptions (10.5f, Font::bold)));
         g.drawText (String (b + 1), Rectangle<float> (pos.x - r, pos.y - r, r * 2.0f, r * 2.0f), Justification::centred);
 
@@ -520,8 +823,39 @@ void EQDisplay::paint (Graphics& g)
         }
     }
 
-    const int info = dragging >= 0 ? dragging : hovered;
+    if (lassoActive)
+    {
+        g.setColour (kAccent.withAlpha (0.12f));
+        g.fillRect (lasso);
+        g.setColour (kAccent.withAlpha (0.7f));
+        g.drawRect (lasso, 1.0f);
+    }
+
+    // solo banner
+    const int sb = proc.soloBand.load();
+    if (sb >= 0 && sb < kNumBands && isUsed (sb))
+    {
+        const auto pos = nodePos (sb);
+        g.setColour (Colour (0xffe0b341));
+        g.drawEllipse (pos.x - 14.0f, pos.y - 14.0f, 28.0f, 28.0f, 2.0f);
+        Rectangle<float> banner (a.getCentreX() - 120.0f, a.getY() + 6.0f, 240.0f, 20.0f);
+        g.fillRoundedRectangle (banner, 4.0f);
+        g.setColour (Colour (0xff111318));
+        g.setFont (Font (FontOptions (12.0f, Font::bold)));
+        g.drawText (u8 ("SOLO bande ") + String (sb + 1) + u8 (" — cliquez Solo pour arrêter"), banner, Justification::centred);
+    }
+
+    const int info = draggingNodes ? primary : hovered;
     if (info >= 0) drawReadout (g, info);
+    drawCursorInfo (g);
+
+    if (isZoomed())
+    {
+        g.setFont (Font (FontOptions (11.0f)));
+        g.setColour (kAccent.withAlpha (0.8f));
+        g.drawText (u8 ("Zoom ") + fmtFreq (axis.lo) + u8 (" – ") + fmtFreq (axis.hi) + u8 ("  (clic droit pour réinitialiser)"),
+                    Rectangle<float> (a.getRight() - 360.0f, a.getY() + 4.0f, 352.0f, 16.0f), Justification::centredRight);
+    }
 
     bool any = false;
     for (auto& p : proc.bp) any = any || p.used->load() > 0.5f;
@@ -531,6 +865,6 @@ void EQDisplay::paint (Graphics& g)
         g.setFont (Font (FontOptions (15.0f)));
         g.drawText (u8 ("Double-cliquez n'importe où pour créer une bande"), a, Justification::centred);
     }
+    drawHint (g);
     g.restoreState();
 }
-

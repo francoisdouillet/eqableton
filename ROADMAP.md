@@ -12,7 +12,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 2 | Squelette VST3 chargé dans Ableton | P0 | ✅ | Journal Ableton du 29/11 : « plugin processor successfully loaded » |
 | 2 bis | Outils de test (banc automatique, scripts, roadmap) | P0 | ✅ | `Tests/PluginTests.cpp`, `build.ps1`, `install.ps1` |
 | 3 | EQ statique solide | P0 | ✅ 👂 | 91/91 tests ; reste la validation d'écoute et de projet dans Ableton |
-| 4 | Interface | P0 | 🟡 | |
+| 4 | Interface | P0 | ✅ 👂 | 108/108 tests ; gestes et rendu à valider à l'écran dans Ableton |
 | 5 | Analyseur | P0 | 🟡 | |
 | 6 | Stéréo (Stereo, L/R, M/S) | P1 | ✅ | Mesuré par le banc de test |
 | 7 | EQ dynamique | P1 | 🟡 | Attack/Release fixes, détection peak seule |
@@ -57,12 +57,22 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ❌ Pentes personnalisées / fractionnaires (architecture : `design()` prend l'ordre en paramètre, extensible)
 
 ### Interface (étape 4)
-- 🧪 Graphique 10 Hz – 30 kHz, grille, courbe globale, nœuds colorés, valeurs au survol
-- 🧪 Double-clic (création), glisser (fréquence/gain), molette (Q), clic droit (menu), Maj (réglage fin)
+- 👂 Graphique 10 Hz – 30 kHz, grille, courbe globale, nœuds colorés (creux = bande désactivée)
+- 👂 Double-clic dans le vide = bande Cloche (conforme 3.2) ; double-clic sur un point = activer/désactiver
+- 👂 Glisser (fréquence/gain, ou Q pour coupe/notch/passe), Maj = réglage fin, molette = Q
+- 👂 Survol : valeurs de la bande (fréquence, note, gain, Q, dynamique) + ligne d'aide des gestes disponibles
+- 👂 Curseur : fréquence, note ± cents, gain et niveau du spectre sous la souris
+- 👂 Sélection multiple : Ctrl+clic, lasso, Ctrl+A, Échap ; déplacement, molette Q et suppression groupés
+- ✅ Solo de bande (écoute isolée) : bande-passe / zone coupée / zone haute selon le type ; sans clic ; jamais sauvegardé, arrêté à la fermeture de la fenêtre
+- 👂 Vumètre de sortie L/R avec crête maintenue (clic = remise à zéro), rouge au-dessus de 0 dBFS
+- ✅ Zoom horizontal (Ctrl+molette, garde la fréquence sous la souris, ≥ 1 octave) + défilement (Alt+molette) ; 👂 à l'écran
+- ✅ Clavier piano sous le graphique + aimantation des fréquences aux notes (calculs testés : A4 = 440 Hz, C4, cents)
+- 👂 Bouton « Agrandir » (taille de l'écran) / « Réduire » ; fenêtre redimensionnable
 - ✅ Saisie au clavier : « 1.2 kHz », « 1.2k », « 1,5 kHz », « 250 Hz », « -4.5 dB »
-- 👂 Nouveaux contrôles : bouton Bypass (en haut), bouton Entrée (en bas à droite)
-- 🟡 Zoom vertical (3/6/12/30 dB) ; ❌ zoom horizontal
-- ❌ Sélection multiple, solo de bande, A/B, Undo/Redo
+- ✅ Stabilité : 20 ouvertures/fermetures de la vraie fenêtre pendant l'audio, sans crash ni solo résident
+- 🟡 Zoom vertical : plages 3/6/12/30 dB (pas de zoom libre)
+- ❌ A/B, Undo/Redo (étape 8)
+- ℹ️ Préférences d'affichage (clavier, aimantation) enregistrées avec le projet (propriétés de l'état, pas des paramètres)
 
 ### Stéréo (étape 6)
 - ✅ Bandes Left / Right indépendantes ; Mid / Side corrects (signal centré : Side sans effet ; signal Side pur : seule la bande Side agit)
@@ -90,4 +100,5 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 
 ## Historique
 - 29/11/2026 — v1.0.0 publiée (avant le cahier des charges).
-- 30/11/2026 — Audit validé ; étape 2 bis (banc de test) ; étape 3 (modules, 4 bugs corrigés, All Pass, entrée, bypass, état versionné) — 91/91 tests.
+- 30/11/2026 — Audit validé ; étape 2 bis (banc de test) ; étape 3 (modules, 4 bugs corrigés, All Pass, entrée, bypass, état versionné) — 91/91 tests (Windows + Mac).
+- 30/11/2026 — Étape 4 : gestes conformes, sélection multiple, solo, vumètre, clavier/aimantation, zoom horizontal, agrandir — 108/108 tests.

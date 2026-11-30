@@ -5,12 +5,13 @@ using namespace juce;
 using namespace theme;
 
 PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), display (p), panel (p)
+    : AudioProcessorEditor (&p), proc (p), display (p), panel (p), meter (p)
 {
     setLookAndFeel (&lnf);
 
     addAndMakeVisible (display);
     addAndMakeVisible (panel);
+    addAndMakeVisible (meter);
     display.onSelectionChanged = [this] (int b) { panel.setBand (b); panel.resized(); panel.repaint(); };
     panel.onDelete = [this] { display.deleteBand (display.getSelected()); };
 
@@ -41,6 +42,28 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     addAndMakeVisible (bypassBtn);
     bypassAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "bypass", bypassBtn);
 
+    // "Agrandir": grow the window to (almost) the whole screen, click again to restore
+    enlargeBtn.setButtonText ("Agrandir");
+    enlargeBtn.setTooltip (u8 ("Agrandir la fenêtre à la taille de l'écran (cliquez à nouveau pour revenir)"));
+    enlargeBtn.onClick = [this]
+    {
+        if (sizeBeforeEnlarge.isEmpty())
+        {
+            sizeBeforeEnlarge = getLocalBounds();
+            const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
+            const auto area = d != nullptr ? d->userArea : Rectangle<int> (0, 0, 1600, 900);
+            setSize (jlimit (820, 2400, area.getWidth() - 40), jlimit (520, 1500, area.getHeight() - 90));
+            enlargeBtn.setButtonText (u8 ("Réduire"));
+        }
+        else
+        {
+            setSize (sizeBeforeEnlarge.getWidth(), sizeBeforeEnlarge.getHeight());
+            sizeBeforeEnlarge = {};
+            enlargeBtn.setButtonText ("Agrandir");
+        }
+    };
+    addAndMakeVisible (enlargeBtn);
+
     inAtt    = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "input", inSlider);
     outAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "output", outSlider);
     scaleAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "scale", scaleSlider);
@@ -55,12 +78,14 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
 
 PrismEQEditor::~PrismEQEditor()
 {
+    proc.soloBand.store (-1);   // never leave the plugin soloed with its window closed
     setLookAndFeel (nullptr);
 }
 
 void PrismEQEditor::timerCallback()
 {
     panel.refreshEnablement();
+    panel.setSelectionCount (display.numSelected());
 }
 
 void PrismEQEditor::paint (Graphics& g)
@@ -72,9 +97,12 @@ void PrismEQEditor::paint (Graphics& g)
     g.drawText ("Prism", top, Justification::centredLeft);
     g.setColour (Colours::white);
     g.drawText ("EQ", top.withTrimmedLeft (58), Justification::centredLeft);
-    g.setColour (kText.withAlpha (0.6f));
-    g.setFont (Font (FontOptions (12.0f)));
-    g.drawText (u8 ("24 bandes  •  dynamique  •  M/S"), top.withTrimmedLeft (100), Justification::centredLeft);
+    if (getWidth() >= 1150)   // subtitle only when there is room next to the top-bar controls
+    {
+        g.setColour (kText.withAlpha (0.6f));
+        g.setFont (Font (FontOptions (12.0f)));
+        g.drawText (u8 ("24 bandes  •  dynamique  •  M/S"), top.withTrimmedLeft (100), Justification::centredLeft);
+    }
 }
 
 void PrismEQEditor::resized()
@@ -88,6 +116,8 @@ void PrismEQEditor::resized()
     analyzerLabel.setBounds (top.removeFromRight (80));
     top.removeFromRight (16);
     bypassBtn.setBounds (top.removeFromRight (90));
+    top.removeFromRight (8);
+    enlargeBtn.setBounds (top.removeFromRight (90));
 
     auto bottom = r.removeFromBottom (150).reduced (10, 8);
     auto globals = bottom.removeFromRight (290);
@@ -104,5 +134,8 @@ void PrismEQEditor::resized()
         s->setBounds (col);
     }
 
-    display.setBounds (r.reduced (10, 0));
+    r = r.reduced (10, 0);
+    meter.setBounds (r.removeFromRight (40).withTrimmedBottom (18));
+    r.removeFromRight (4);
+    display.setBounds (r);
 }

@@ -45,7 +45,8 @@ target_sources(PrismEQ PRIVATE
     Source/gui/PrismLookAndFeel.cpp
     Source/gui/SpectrumAnalyzer.cpp
     Source/gui/EQDisplay.cpp
-    Source/gui/BandPanel.cpp)
+    Source/gui/BandPanel.cpp
+    Source/gui/LevelMeter.cpp)
 
 target_compile_definitions(PrismEQ PUBLIC
     JUCE_WEB_BROWSER=0
@@ -73,6 +74,7 @@ if (PRISMEQ_BUILD_TESTS)
     target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp)
     target_compile_definitions(PrismEQTests PRIVATE
         JUCE_PLUGINHOST_VST3=1
+        JUCE_MODAL_LOOPS_PERMITTED=1
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0)
     if (MSVC)
