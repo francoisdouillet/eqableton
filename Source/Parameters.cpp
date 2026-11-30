@@ -69,13 +69,13 @@ const StringArray& typeNames()
 {
     static const StringArray t { String::fromUTF8 ("Cloche"), String::fromUTF8 ("Shelf grave"), String::fromUTF8 ("Coupe-bas"),
                                  String::fromUTF8 ("Shelf aigu"), String::fromUTF8 ("Coupe-haut"), String::fromUTF8 ("Notch"),
-                                 String::fromUTF8 ("Passe-bande"), String::fromUTF8 ("Tilt"), String::fromUTF8 ("Passe-tout (phase)") };
+                                 String::fromUTF8 ("Passe-bande"), String::fromUTF8 ("Tilt"), String::fromUTF8 ("Passe-tout (phase)"), String::fromUTF8 ("Tilt plat") };
     return t;
 }
 
 const StringArray& slopeNames()
 {
-    static const StringArray t { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct", "72 dB/oct", "96 dB/oct" };
+    static const StringArray t { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct", "72 dB/oct", "96 dB/oct", "Brickwall" };
     return t;
 }
 
@@ -136,6 +136,12 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (msText).withValueFromStringFunction (msFromText)));
         g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "det"), 3 }, n + "Detection", detectNames(), 0));
         g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "src"), 3 }, n + "Source", sourceNames(), 0));
+        // Added in state version 6: detector ("side-chain") filter, automatic or manual
+        g->addChild (std::make_unique<AudioParameterBool> (ParameterID { bandId (b, "scauto"), 6 }, n + "Filtre detecteur auto", true));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "scfreq"), 6 }, n + "Filtre detecteur frequence", logRange (20.0f, 20000.0f), 1000.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (freqText).withValueFromStringFunction (freqFromText)));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "scq"), 6 }, n + "Filtre detecteur Q", logRange (0.1f, 10.0f), 1.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (qText).withValueFromStringFunction (numberFromText)));
         layout.add (std::move (g));
     }
     return layout;
@@ -158,5 +164,8 @@ void BandParams::attach (AudioProcessorValueTreeState& s, int band)
     rel    = s.getRawParameterValue (bandId (band, "rel"));
     det    = s.getRawParameterValue (bandId (band, "det"));
     src    = s.getRawParameterValue (bandId (band, "src"));
+    scAuto = s.getRawParameterValue (bandId (band, "scauto"));
+    scFreq = s.getRawParameterValue (bandId (band, "scfreq"));
+    scQ    = s.getRawParameterValue (bandId (band, "scq"));
 }
 } // namespace params

@@ -43,6 +43,7 @@ private:
             setParam (b, "gain", demo[b].g); setParam (b, "q", demo[b].q);
             setParam (b, "dynon", demo[b].dyn ? 1.0f : 0.0f); setParam (b, "dyn", demo[b].dyn ? -6.0f : 0.0f);
             setParam (b, "src", demo[b].dyn ? 1.0f : 0.0f);
+            if (demo[b].dyn) { setParam (b, "scauto", 0.0f); setParam (b, "scfreq", 5000.0f); }
             setParam (b, "used", 1.0f);
         }
         if (select) select();

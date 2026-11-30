@@ -26,6 +26,20 @@ private:
     void layoutLeftTools();
     bool keyPressed (const juce::KeyPress&) override;
 
+    // Interface scale: every control lives in `content`, laid out at 100 % and scaled as a whole.
+    struct ScaledContent : juce::Component
+    {
+        std::function<void (juce::Graphics&)> onPaint;
+        std::function<void()> onLayout;
+        void paint (juce::Graphics& g) override { if (onPaint) onPaint (g); }
+        void resized() override { if (onLayout) onLayout(); }
+    } content;
+    int uiScalePercent() const;           // saved with the project (state property "uiScale")
+    void setUiScale (int percent);
+    void toggleFullSize();
+    void paintContent (juce::Graphics&);
+    void layoutContent();
+
     PresetManager presets;
     juce::Rectangle<int> leftToolsArea;
     IconButton undoBtn { IconButton::Icon::Undo }, redoBtn { IconButton::Icon::Redo };

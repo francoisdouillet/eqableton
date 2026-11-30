@@ -1050,8 +1050,28 @@ void EQDisplay::paint (Graphics& g)
             g.fillPath (f);
         }
 
-        // dynamic band: show the full range it can reach (static curve -> curve at gain + range)
+        // dynamic band with a manual detector filter: show what the detector listens to (orange dots)
         const auto& bpar = proc.bp[(size_t) b];
+        if (focus && on && bpar.dynOn->load() > 0.5f && bpar.scAuto->load() < 0.5f)
+        {
+            const double sr = proc.currentSampleRate.load();
+            const auto det = eq::design (eq::BandPass, bpar.scFreq->load(), 0.0, bpar.scQ->load(), 0, sr);
+            Path dp;
+            for (int c = 0; c < cols; ++c)
+            {
+                const float y = clampY ((float) eq::magnitudeDb (det, jmin (colFreq[(size_t) c], sr * 0.49), sr));
+                c == 0 ? dp.startNewSubPath (colX (c), y) : dp.lineTo (colX (c), y);
+            }
+            Path dots;
+            const float pattern[] = { 2.0f, 3.0f };
+            PathStrokeType (1.4f).createDashedStroke (dots, dp, pattern, 2);
+            g.setColour (Colour (0xffff9f43).withAlpha (0.9f));
+            g.fillPath (dots);
+            g.setFont (Font (FontOptions (10.5f)));
+            g.drawText (u8 ("détecteur"), Rectangle<float> (freqToX (bpar.scFreq->load()) - 40.0f, zeroY - 16.0f, 80.0f, 12.0f), Justification::centred);
+        }
+
+        // dynamic band: show the full range it can reach (static curve -> curve at gain + range)
         if (focus && on && bpar.dynOn->load() > 0.5f && eq::hasGain ((int) bpar.type->load()) && std::abs (bpar.dyn->load()) > 0.05f)
         {
             const double sr = proc.currentSampleRate.load();

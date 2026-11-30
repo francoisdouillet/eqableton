@@ -4,6 +4,66 @@
 using namespace juce;
 using namespace theme;
 
+namespace
+{
+// Pop-up editor of a band's detector ("side-chain") filter: Auto, or manual frequency / Q.
+class DetectorFilterEditor : public Component
+{
+public:
+    DetectorFilterEditor (PrismEQProcessor& p, int band)
+    {
+        autoBtn.setButtonText (u8 ("Auto (suit la bande)"));
+        addAndMakeVisible (autoBtn);
+        for (auto* s : { &freq, &q })
+        {
+            s->setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
+            s->setTextBoxStyle (Slider::TextBoxBelow, false, 76, 18);
+            s->setColour (Slider::rotarySliderFillColourId, Colour (0xffff9f43));
+            addAndMakeVisible (*s);
+        }
+        for (auto* l : { &lf, &lq }) { l->setJustificationType (Justification::centred); addAndMakeVisible (*l); }
+        lf.setText (u8 ("Fréquence"), dontSendNotification);
+        lq.setText ("Largeur (Q)", dontSendNotification);
+        info.setText (u8 ("Le détecteur n'écoute que cette zone du signal (piste ou sidechain)."), dontSendNotification);
+        info.setFont (Font (FontOptions (11.0f)));
+        addAndMakeVisible (info);
+
+        autoAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, PrismEQProcessor::pid (band, "scauto"), autoBtn);
+        freqAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, PrismEQProcessor::pid (band, "scfreq"), freq);
+        qAtt    = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, PrismEQProcessor::pid (band, "scq"), q);
+        autoBtn.onStateChange = [this] { freq.setEnabled (! autoBtn.getToggleState()); q.setEnabled (! autoBtn.getToggleState()); };
+        autoBtn.onStateChange();
+        setSize (260, 170);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (8);
+        autoBtn.setBounds (r.removeFromTop (24));
+        info.setBounds (r.removeFromBottom (28));
+        auto left = r.removeFromLeft (r.getWidth() / 2);
+        lf.setBounds (left.removeFromTop (16)); freq.setBounds (left);
+        lq.setBounds (r.removeFromTop (16));    q.setBounds (r);
+    }
+
+private:
+    ToggleButton autoBtn;
+    Slider freq, q;
+    Label lf, lq, info;
+    std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> autoAtt;
+    std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> freqAtt, qAtt;
+};
+} // namespace
+
+void BandPanel::showDetectorFilter()
+{
+    if (band < 0) return;
+    auto* top = getTopLevelComponent();
+    auto content = std::make_unique<DetectorFilterEditor> (proc, band);
+    content->setLookAndFeel (&getLookAndFeel());
+    CallOutBox::launchAsynchronously (std::move (content), top->getLocalArea (&scFilterBtn, scFilterBtn.getLocalBounds()), top);
+}
+
 BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
 {
     title.setFont (Font (FontOptions (15.0f, Font::bold)));
@@ -38,6 +98,11 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     srcBox.setTooltip (u8 ("Piste : la bande réagit au son de cette piste. Sidechain : elle réagit à une autre piste "
                            "(dans Ableton, choisissez-la dans la section Sidechain du plugin)."));
     for (auto* c : { &typeBox, &slopeBox, &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
+
+    scFilterBtn.setButtonText (u8 ("Filtre détecteur…"));
+    scFilterBtn.setTooltip (u8 ("Choisir la zone de fréquences que le détecteur écoute (Auto = la zone de la bande)"));
+    scFilterBtn.onClick = [this] { showDetectorFilter(); };
+    addAndMakeVisible (scFilterBtn);
 
     // Dynamic EQ switch
     dynOnBtn.setButtonText ("Dynamique");
@@ -79,7 +144,7 @@ void BandPanel::setBand (int b)
     band = b;
 
     const bool has = b >= 0;
-    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &dynOnBtn, &typeBox, &slopeBox, &stereoBox,
+    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &dynOnBtn, &scFilterBtn, &typeBox, &slopeBox, &stereoBox,
                                                             &detBox, &srcBox, &freq, &gain, &q, &dyn, &thr, &atk, &rel })
         c->setEnabled (has);
 
@@ -129,7 +194,7 @@ void BandPanel::refreshEnablement()
     const bool dynamic = g && p.dynOn->load() > 0.5f;
     gain.setEnabled (g);
     dynOnBtn.setEnabled (g);
-    for (Component* c : std::initializer_list<Component*> { &dyn, &thr, &atk, &rel, &detBox, &srcBox })
+    for (Component* c : std::initializer_list<Component*> { &dyn, &thr, &atk, &rel, &detBox, &srcBox, &scFilterBtn })
         c->setEnabled (dynamic);
     slopeBox.setEnabled (eq::isCut (t));
     soloBtn.setEnabled (eq::BandSolo::soloable (t));
@@ -223,8 +288,10 @@ void BandPanel::resized()
     detBox.setBounds (dcol.removeFromTop (22));
     dcol.removeFromTop (6);
     srcBox.setBounds (dcol.removeFromTop (22));
-    scWarning.setBounds (dcol.removeFromTop (18));
-    for (Component* c : std::initializer_list<Component*> { &dynOnBtn, &detBox, &srcBox })
+    dcol.removeFromTop (4);
+    scFilterBtn.setBounds (dcol.removeFromTop (20));
+    scWarning.setBounds (dcol.removeFromTop (16));
+    for (Component* c : std::initializer_list<Component*> { &dynOnBtn, &detBox, &srcBox, &scFilterBtn })
         c->setVisible (show);
     if (! show) { scWarning.setVisible (false); dynArea = {}; }
 

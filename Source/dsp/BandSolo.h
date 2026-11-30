@@ -34,7 +34,7 @@ public:
         std::memset (z, 0, sizeof (z));
     }
 
-    static bool soloable (int type) { return type != TiltShelf; }
+    static bool soloable (int type) { return type != TiltShelf && type != FlatTilt; }
 
     bool isActive() const { return cur.band >= 0 && mix > 0.0; }
 

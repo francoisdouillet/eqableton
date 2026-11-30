@@ -9,15 +9,24 @@
 namespace eq
 {
 // Order matters: the index is saved in projects. Only ever append new types.
-enum Type { Bell = 0, LowShelf, LowCut, HighShelf, HighCut, Notch, BandPass, TiltShelf, AllPass, NumTypes };
+enum Type { Bell = 0, LowShelf, LowCut, HighShelf, HighCut, Notch, BandPass, TiltShelf, AllPass, FlatTilt, NumTypes };
 enum StereoMode { StereoBoth = 0, LeftOnly, RightOnly, MidOnly, SideOnly };
 
-inline bool hasGain (int t) { return t == Bell || t == LowShelf || t == HighShelf || t == TiltShelf; }
+inline bool hasGain (int t) { return t == Bell || t == LowShelf || t == HighShelf || t == TiltShelf || t == FlatTilt; }
 inline bool isCut (int t)   { return t == LowCut || t == HighCut; }
 
 constexpr int maxSections = 8;
-constexpr int numSlopes = 8;
-constexpr int slopeDb[numSlopes] = { 6, 12, 18, 24, 36, 48, 72, 96 };
+constexpr int numSlopes = 9;
+// Index 8 = "Brickwall": a near-vertical cut in the FIR (Natural / Linear) modes; the
+// zero-latency IIR engine cannot build a clean brickwall and uses its steepest slope (96).
+constexpr int kBrickwall = 8;
+constexpr int slopeDb[numSlopes] = { 6, 12, 18, 24, 36, 48, 72, 96, 96 };
+
+// Flat Tilt: a straight line in dB over log-frequency across the audible range, made of
+// one first-order shelf per octave (midpoints 28 Hz ... 14.5 kHz). gainDb = total change
+// from 20 Hz to 20 kHz (slope = gainDb / 10 dB per octave), 0 dB at the band frequency.
+constexpr int kFlatTiltShelves = 10;
+inline double flatTiltShelfFreq (int k) { return 20.0 * std::pow (2.0, k + 0.5); }
 
 struct Biquad { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; };
 
@@ -80,6 +89,40 @@ inline Cascade design (int type, double freq, double gainDb, double Q, int slope
         case BandPass: c.add (alpha, 0, -alpha, 1 + alpha, -2 * cw, 1 - alpha); break;
         // Second-order all-pass: flat magnitude, phase goes 0 -> -360 deg, -180 deg at freq; Q sets how fast
         case AllPass:  c.add (1 - alpha, -2 * cw, 1 + alpha, 1 + alpha, -2 * cw, 1 - alpha); break;
+        case FlatTilt:
+        {
+            // first-order high shelves (bilinear, prewarped at their midpoint), two per biquad
+            const double A = std::pow (10.0, gainDb / 10.0 / 20.0), sqA = std::sqrt (A);
+            double pb0 = 1, pb1 = 0, pa0 = 1, pa1 = 0;
+            bool pending = false;
+            for (int k = 0; k < kFlatTiltShelves; ++k)
+            {
+                const double fc = flatTiltShelfFreq (k);
+                if (fc >= sr * 0.45) break;
+                const double invK = 1.0 / std::tan (pi * fc / sr);
+                // H(s') = A (s' + 1/sqrt A) / (s' + sqrt A), s' = s / wc
+                const double b0 = A * (invK + 1.0 / sqA), b1 = A * (1.0 / sqA - invK);
+                const double a0 = invK + sqA, a1 = sqA - invK;
+                if (! pending) { pb0 = b0; pb1 = b1; pa0 = a0; pa1 = a1; pending = true; }
+                else
+                {
+                    c.add (pb0 * b0, pb0 * b1 + pb1 * b0, pb1 * b1, pa0 * a0, pa0 * a1 + pa1 * a0, pa1 * a1);
+                    pending = false;
+                }
+            }
+            if (pending) c.add (pb0, pb1, 0, pa0, pa1, 0);
+            // normalise to 0 dB at the band frequency (the pivot)
+            const auto z1 = std::polar (1.0, -w0), z2 = z1 * z1;
+            std::complex<double> h (1.0, 0.0);
+            for (int i = 0; i < c.n; ++i)
+            {
+                const auto& s = c.s[(size_t) i];
+                h *= (s.b0 + s.b1 * z1 + s.b2 * z2) / (1.0 + s.a1 * z1 + s.a2 * z2);
+            }
+            const double norm = 1.0 / std::max (1e-12, std::abs (h));
+            c.s[0].b0 *= norm; c.s[0].b1 *= norm; c.s[0].b2 *= norm;
+            break;
+        }
         case LowCut:
         case HighCut:
         {
@@ -146,10 +189,33 @@ inline std::complex<double> analogResponse (int type, double f0, double gainDb, 
         case Notch:     return (s * s + one) / (s * s + s / Q + one);
         case BandPass:  return (s / Q) / (s * s + s / Q + one);
         case AllPass:   return (s * s - s / Q + one) / (s * s + s / Q + one);
+        case FlatTilt:
+        {
+            // same shelves as the digital design, normalised to 0 dB at f0
+            const double a = std::pow (10.0, gainDb / 10.0 / 20.0), sqa = std::sqrt (a);
+            auto chain = [&] (double freq)
+            {
+                C h = one;
+                for (int k = 0; k < kFlatTiltShelves; ++k)
+                {
+                    const C sk (0.0, freq / flatTiltShelfFreq (k));
+                    h *= a * (sk + 1.0 / sqa) / (sk + sqa);
+                }
+                return h;
+            };
+            return chain (f) / std::abs (chain (f0));
+        }
         case LowCut:
         case HighCut:
         {
             const bool hp = type == LowCut;
+            if (slopeIdx == kBrickwall)
+            {
+                // near-vertical cut: power-complementary transition over +/- 1/24 octave, -120 dB floor
+                const double w = 1.0 / 24.0, r = std::log2 (std::max (f, 1e-6) / f0) * (hp ? 1.0 : -1.0);
+                const double m = r <= -w ? 0.0 : r >= w ? 1.0 : std::sin (3.14159265358979323846 * 0.25 * (1.0 + r / w));
+                return C (std::max (m, 1e-6), 0.0);
+            }
             const int order = slopeDb[std::clamp (slopeIdx, 0, numSlopes - 1)] / 6;
             const double resonance = Q / 0.7071067811865476;
             C h = one;

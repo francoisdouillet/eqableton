@@ -151,22 +151,22 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 |---|---|---|
 | 24 bandes | ✅ | |
 | EQ dynamique (Cloche et Shelf), attaque / relâchement | ✅ | aussi Tilt |
-| Filtrage du sidechain (side-chain filtering) réglable | 🟡 | automatique (filtre sur la bande) ; pas de réglage manuel |
+| Filtrage du sidechain (side-chain filtering) réglable | ✅ | Auto ou manuel (fréquence, Q) par bande, courbe affichée ; testé |
 | Déclenchement externe (sidechain) | ✅ | + spectre et tracé de correction |
 | Spectral dynamics | ❌ | étape 10 du cahier des charges |
 | Surround / Dolby Atmos 9.1.6 | ⛔ | hors périmètre (Ableton = stéréo) |
 | EQ Sketch | ❌ | étape 10 |
 | Pente continue jusqu'à 96 dB/oct pour tous les types | 🟡 | 6–96 dB/oct par crans, coupe-bas/haut seulement |
-| Pente « Brickwall » (coupe-bas / coupe-haut) | ❌ | |
+| Pente « Brickwall » (coupe-bas / coupe-haut) | 🟡 | vrai mur en Naturelle / Linéaire (−120 dB à 1/6 d'octave) ; 96 dB/oct en zéro latence |
 | Instance list (voir / régler les autres instances) | ❌ | étape 11 |
 | Grand affichage interactif, sélection multiple | ✅ | |
 | M/S et L/R par bande | ✅ | |
 | Zéro latence / Naturelle / Linéaire (latence réglable) | ✅ | étape 9 |
 | Modes Character (Gentle, Warm) | ❌ | étape 10 (coloration) |
 | Spectrum Grab | ✅ | |
-| Interface redimensionnable, plein écran, échelle réglable | 🟡 | redimensionnable + « Agrandir » ; pas d'échelle en % |
+| Interface redimensionnable, plein écran, échelle réglable | ✅ | menu « Taille » : écran entier, 75 à 150 % |
 | Formes : Bell, Notch, Shelves, Cuts, Band Pass, Tilt, All Pass | ✅ | |
-| Forme Flat Tilt | ❌ | |
+| Forme Flat Tilt | ✅ | « Tilt plat » : droite en dB/octave à 0,16 dB près (testé, tous modes) |
 | EQ Match (autre instance ou signal externe) | ❌ | étape 10 |
 | Analyseur pré / post / externe, échelle, vitesse, résolution, inclinaison, gel | ✅ | |
 | Détection de collisions | ❌ | étape 11 (entre pistes) |
@@ -175,7 +175,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Échelles 3 / 6 / 12 / 30 dB | ✅ | |
 | Solo intelligent | ✅ | |
 | Inversion de phase | ✅ | |
-| Optimisation CPU | 🟡 | non mesurée (à ajouter au banc) |
+| Optimisation CPU | 🟡 | mesurée : 1,4 % d'un cœur en zéro latence (24 bandes) ; ~13 % en Naturelle / Linéaire (à optimiser) |
 | Copier / coller de bandes et de presets entre instances | ✅ | bandes (presse-papiers), presets (fichiers) |
 | Surfaces de contrôle Pro Tools | ⛔ | hors périmètre (Ableton) |
 | Saisie au clavier par double-clic | ✅ | |
@@ -192,7 +192,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
 ## À noter
-- Paramètres : voir « Outils de développement » (370 + 1 programme, état v5). Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Paramètres : 10 globaux + 24 × 18 = 442 (+ 1 « programme ») ; état version 6. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
 - Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
 
 ## Commandes
@@ -215,3 +215,5 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 - `PrismEQSnapshot.exe [mode de phase]` avec `PRISMEQ_SNAPSHOT=<fichier.png>` : dessine l'interface **hors écran** (aucune fenêtre,
   ne vole pas le premier plan) avec 4 bandes de démonstration et enregistre l'image. Sert à vérifier la mise en page sans DAW.
 - Paramètres : 10 globaux + 24 × 15 = 370 (+ 1 « programme ») ; état version 5.
+- 30/11/2026 — Fonctions rapides Pro-Q 4 : Tilt plat, Brickwall, filtre du détecteur réglable, mesure CPU, échelle de l'interface 75–150 %, état v6 — 199/199 tests.
+  Restent (gros chantiers) : EQ Sketch, EQ Match, Spectral dynamics, modes Character, pentes continues, instance list / collisions.

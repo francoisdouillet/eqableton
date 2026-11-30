@@ -90,10 +90,12 @@ struct Rig
         if (what == "Gain" || what == "Plage dynamique") return (v + 30.0f) / 60.0f;
         if (what == "Seuil")           return (v + 80.0f) / 80.0f;
         if (what == "Entree")          return (v + 24.0f) / 48.0f;
+        if (what == "Filtre detecteur frequence") return std::log (v / 20.0f) / std::log (1000.0f);
+        if (what == "Filtre detecteur Q") return std::log (v / 0.1f) / std::log (100.0f);
         if (what == "Attaque")         return std::log (v / 0.1f) / std::log (5000.0f);
         if (what == "Relachement")     return std::log (v / 5.0f) / std::log (1000.0f);
         if (what == "Type")            return v / (float) (eq::NumTypes - 1);
-        if (what == "Pente")           return v / 7.0f;
+        if (what == "Pente")           return v / (float) (eq::numSlopes - 1);
         if (what == "Stereo")          return v / 4.0f;
         return v; // bools
     }
@@ -223,7 +225,7 @@ void testLoad()
     check ("Nom du plugin = PrismEQ", r.p->getName() == "PrismEQ", r.p->getName());
     // 6 global + 24 x 10 band parameters; our own "Bypass" is the host bypass (no extra wrapper parameter)
     const auto& ps = r.p->getParameters();
-    check ("371 parametres exposes a l'hote (10 globaux + 24 x 15 + 1 programme)", ps.size() == 371, String (ps.size()));
+    check ("443 parametres exposes a l'hote (10 globaux + 24 x 18 + 1 programme)", ps.size() == 443, String (ps.size()));
     auto* bypass = r.p->getBypassParameter();
     check ("Le bypass de l'hote est le parametre Bypass de PrismEQ", bypass != nullptr && bypass->getName (64) == "Bypass",
            bypass != nullptr ? bypass->getName (64) : String ("aucun"));
@@ -448,7 +450,7 @@ void testState()
         MemoryBlock inner;
         if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
         auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
-        check ("L'etat sauvegarde porte un numero de version (5)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 5,
+        check ("L'etat sauvegarde porte un numero de version (6)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 6,
                xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
 
         // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
@@ -492,7 +494,7 @@ void testState()
         {
             if (mismatches++ == 0) first = params[i]->getName (64) + " " + String (values[(size_t) i]) + " -> " + String (params[i]->getValue());
         }
-    check ("Les 371 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
+    check ("Les 443 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
 }
 
 void testTextEntry()
@@ -802,6 +804,44 @@ void testSidechain()
     check ("Source Sidechain sans sidechain branche : bande statique, pas de crash", std::abs (own.second) < 0.3, db (own.second));
 }
 
+// Detector ("side-chain") filter: which part of the trigger signal the band listens to
+void testDetectorFilter()
+{
+    section ("EQ dynamique : filtre du detecteur (auto / manuel)");
+    // band at 1 kHz triggered by the sidechain; the sidechain only contains 5 kHz
+    auto run = [] (bool autoFilter, float scFreq)
+    {
+        Rig r (48000, 512);
+        r.p->releaseResources();
+        auto l = r.p->getBusesLayout();
+        l.inputBuses.getReference (1) = AudioChannelSet::stereo();
+        r.p->setBusesLayout (l);
+        r.p->prepareToPlay (r.sr, r.bs);
+        setupDynamic (r, -6.0f, 5.0f, 80.0f, false, true);
+        r.set (0, "Filtre detecteur auto", autoFilter ? 1.0f : 0.0f);
+        r.set (0, "Filtre detecteur frequence", scFreq);
+        r.set (0, "Filtre detecteur Q", 1.0f);
+        const int chans = jmax (r.p->getTotalNumInputChannels(), r.p->getTotalNumOutputChannels()), n = 48000;
+        AudioBuffer<float> io (chans, n);
+        // sidechain at -10 dBFS: 10 dB over the -20 dB threshold when the detector is tuned to it,
+        // ~-24 dB (below threshold) through a 1 kHz Q 1 detector, which attenuates 5 kHz by ~14 dB
+        const float quiet = Decibels::decibelsToGain (-40.0f), loud = Decibels::decibelsToGain (-10.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / 48000.0;
+            for (int c = 0; c < chans; ++c)
+                io.setSample (c, i, c < 2 ? quiet * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * t)
+                                          : loud  * (float) std::sin (2.0 * MathConstants<double>::pi * 5000.0 * t));
+        }
+        r.run (io);
+        return 20.0 * std::log10 (io.getRMSLevel (0, n / 2, n / 2) / (quiet / std::sqrt (2.0)));
+    };
+    const double autoF = run (true, 1000.0f), manual5k = run (false, 5000.0f), manual1k = run (false, 1000.0f);
+    check ("Auto : le detecteur suit la bande (1 kHz) et ignore le 5 kHz du sidechain", std::abs (autoF) < 0.3, db (autoF));
+    check ("Manuel 5 kHz : la bande a 1 kHz reagit au 5 kHz du sidechain (plage -6 dB)", std::abs (manual5k + 6.0) < 0.6, db (manual5k));
+    check ("Manuel 1 kHz : de nouveau insensible au 5 kHz", std::abs (manual1k) < 0.3, db (manual1k));
+}
+
 void testDynamicMigration()
 {
     section ("Compatibilite : projet v2 (avant l'interrupteur Dynamique)");
@@ -1105,6 +1145,71 @@ void testPhaseModes()
             const double k = clickRatio (io, 0, at - 480, n - 1, 2.0 * MathConstants<double>::pi * 1000.0 / 48000.0);
             check ("Passage " + String (names[from]) + " -> " + names[to] + " pendant la lecture : pas de clic", k < 1.5, String (k, 2));
         }
+    }
+}
+
+// --- CPU: time to process 10 s of stereo audio with a heavy setup, as % of real time ---
+void testCpu()
+{
+    section ("Consommation CPU (24 bandes, dont 8 dynamiques et 4 en M/S, 10 s de son)");
+    auto measure = [] (int phaseMode)
+    {
+        Rig r (48000, 512);
+        for (int b = 0; b < 24; ++b)
+        {
+            const float f = 40.0f * std::pow (400.0f, b / 23.0f);
+            const int type = b == 0 ? eq::LowCut : b == 23 ? eq::HighCut : (b % 5 == 0 ? eq::HighShelf : eq::Bell);
+            r.band (b, type, f, b % 2 == 0 ? 3.0f : -3.0f, 1.2f, 3, b % 6 == 1 ? eq::MidOnly : eq::StereoBoth);
+            if (b % 3 == 1) { r.set (b, "Dynamique", 1.0f); r.set (b, "Plage dynamique", -6.0f); r.set (b, "Seuil", -30.0f); }
+        }
+        if (phaseMode != 0) setPhaseMode (r, phaseMode, 1);
+        r.settle (0.5);
+        const int n = 48000 * 10;
+        AudioBuffer<float> io (2, n);
+        Random rnd (4);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) io.setSample (c, i, (rnd.nextFloat() - 0.5f) * 0.5f);
+        const double t0 = Time::getMillisecondCounterHiRes();
+        r.run (io);
+        const double ms = Time::getMillisecondCounterHiRes() - t0;
+        return 100.0 * ms / 10000.0;   // % of one core in real time
+    };
+    const double zl = measure (0), nat = measure (1), lin = measure (2);
+    check ("Zero latence : < 10 % d'un coeur", zl < 10.0, String (zl, 2) + " %");
+    check ("Naturelle : < 40 % d'un coeur", nat < 40.0, String (nat, 2) + " %");
+    check ("Lineaire (moyenne) : < 40 % d'un coeur", lin < 40.0, String (lin, 2) + " %");
+}
+
+// --- Flat Tilt and Brickwall (measured on the hosted VST3) ---
+void testFlatTiltBrickwall()
+{
+    section ("Tilt plat et pente Brickwall");
+    {
+        // Flat tilt +10 dB over 20 Hz - 20 kHz = +1 dB/octave, 0 dB at the 1 kHz pivot
+        Rig r (48000, 512);
+        r.band (0, eq::FlatTilt, 1000, 10.0f, 1.0f);
+        r.settle();
+        double worst = 0; String where;
+        for (double f : { 40.0, 100.0, 250.0, 1000.0, 4000.0, 10000.0, 16000.0 })
+        {
+            const double m = r.sineGain (f)[0], e = std::log2 (f / 1000.0);
+            if (std::abs (m - e) > worst) { worst = std::abs (m - e); where = String (f, 0) + " Hz : " + db (m) + " / " + db (e); }
+        }
+        check ("Tilt plat +10 dB : droite de 1 dB/octave passant par 0 dB a 1 kHz (< 0.35 dB, 40 Hz - 16 kHz)", worst < 0.35, "pire " + where);
+        setPhaseMode (r, 2);
+        double worstLin = 0;
+        for (double f : { 100.0, 1000.0, 10000.0 }) worstLin = jmax (worstLin, std::abs (r.sineGain (f)[0] - std::log2 (f / 1000.0)));
+        check ("Tilt plat en phase lineaire : meme droite (< 0.35 dB)", worstLin < 0.35, db (worstLin));
+    }
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::HighCut, 1000, 0, 0.7071f, eq::kBrickwall);
+        setPhaseMode (r, 2, 2);
+        const double pass = r.sineGain (900)[0], at = r.sineGain (1000)[0], stop = r.sineGain (1120)[0];
+        check ("Brickwall (lineaire) : intact a 900 Hz, -3 dB a 1 kHz, >= 60 dB d'attenuation 1/6 d'octave plus haut",
+               std::abs (pass) < 0.3 && std::abs (at + 3.0) < 0.6 && stop < -60.0, db (pass) + " / " + db (at) + " / " + db (stop));
+        setPhaseMode (r, 0);
+        const double zl = r.sineGain (2000)[0];
+        check ("Brickwall en zero latence : 96 dB/oct (une octave plus haut ~ -96 dB)", std::abs (zl + 96.0) < 3.0, db (zl));
     }
 }
 
@@ -1505,6 +1610,7 @@ int main (int argc, char* argv[])
         testAnalyzer();
         testDynamic();
         testSidechain();
+        testDetectorFilter();
         testDynamicMigration();
         testPresets();
         testUndo();
@@ -1512,6 +1618,8 @@ int main (int argc, char* argv[])
         testClipboard();
         testFirDesign();
         testPhaseModes();
+        testFlatTiltBrickwall();
+        testCpu();
     }
     catch (const std::exception& e)
     {

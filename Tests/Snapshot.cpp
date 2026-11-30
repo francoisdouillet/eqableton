@@ -25,6 +25,7 @@ int main (int argc, char* argv[])
     if (argc > 1)
         if (auto* p = proc.apvts.getParameter ("phasemode"))
             p->setValueNotifyingHost (p->convertTo0to1 ((float) juce::String (argv[1]).getIntValue()));
+    if (argc > 3) proc.apvts.state.setProperty ("uiScale", juce::String (argv[3]).getIntValue(), nullptr);   // 3rd arg: interface scale %
     proc.setRateAndBufferSizeDetails (48000.0, 1024);
     proc.prepareToPlay (48000.0, 1024);
 

@@ -22,7 +22,8 @@ public:
     //  3 = dynamic EQ: per-band on/off, attack, release, detection, source (sidechain bus)
     //  4 = "autogain" and "invert" (phase) parameters
     //  5 = "phasemode" (zero latency / natural / linear) and "linres" parameters
-    static constexpr int kStateVersion = 5;
+    //  6 = per-band detector filter (scauto, scfreq, scq); Flat Tilt type, Brickwall slope
+    static constexpr int kStateVersion = 6;
 
     PrismEQProcessor();
     ~PrismEQProcessor() override;

@@ -25,7 +25,8 @@ private:
     juce::Rectangle<int> dynArea;
     juce::Label title, scWarning;
     juce::ToggleButton onBtn, dynOnBtn;
-    juce::TextButton soloBtn, delBtn;
+    juce::TextButton soloBtn, delBtn, scFilterBtn;
+    void showDetectorFilter();
     juce::ComboBox typeBox, slopeBox, stereoBox, detBox, srcBox;
     juce::Slider freq, gain, q, dyn, thr, atk, rel;
     juce::Label lFreq, lGain, lQ, lDyn, lThr, lAtk, lRel;

@@ -26,8 +26,8 @@ PrismEQProcessor::PrismEQProcessor()
     autoGain     = apvts.getRawParameterValue ("autogain");
     invert       = apvts.getRawParameterValue ("invert");
     // zero added latency, efficient for long kernels (head of 256 samples, rest in larger partitions)
-    convDirect = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 256 }, convQueue);
-    convCross  = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 256 }, convQueue);
+    convDirect = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 1024 }, convQueue);
+    convCross  = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 1024 }, convQueue);
     addListener (&gestureListener);
     startTimerHz (20);
 }
@@ -421,6 +421,9 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
             s.releaseMs      = p.rel->load();
             s.rms            = p.det->load() > 0.5f;
             s.external       = p.src->load() > 0.5f;
+            s.scAuto         = p.scAuto->load() > 0.5f;
+            s.scFreq         = p.scFreq->load();
+            s.scQ            = p.scQ->load();
             if (fir && s.type != eq::AllPass)
             {
                 // the static curve is in the FIR; the IIR band only carries the dynamic movement

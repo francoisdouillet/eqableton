@@ -20,6 +20,8 @@ struct BandSettings
     double attackMs = 5, releaseMs = 80;
     bool rms = false;        // detection: peak (false) or RMS (true)
     bool external = false;   // trigger: own signal (false) or external sidechain (true)
+    bool scAuto = true;      // detector filter follows the band (true) or uses scFreq / scQ
+    double scFreq = 1000, scQ = 1;
 };
 
 // One EQ band: parameter smoothing, coefficient updates, dynamic gain and

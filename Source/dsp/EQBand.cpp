@@ -100,7 +100,9 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
         {
             detector.setTimes (s.attackMs, s.releaseMs);
             detector.setRms (s.rms);
-            detector.setFilter (design (BandPass, freq, 0.0, type == Bell ? q : 0.7, 0, sr).s[0]);
+            // detector ("side-chain") filter: follows the band, or manual frequency / width
+            detector.setFilter (s.scAuto ? design (BandPass, freq, 0.0, type == Bell ? q : 0.7, 0, sr).s[0]
+                                         : design (BandPass, s.scFreq, 0.0, s.scQ, 0, sr).s[0]);
             if (s.external)
             {
                 // external trigger: same routing logic applied to the sidechain signal

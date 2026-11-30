@@ -8,26 +8,30 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     : AudioProcessorEditor (&p), proc (p), display (p), panel (p), meter (p)
 {
     setLookAndFeel (&lnf);
+    // everything lives in `content`, laid out at 100 % and scaled as a whole (interface size)
+    addAndMakeVisible (content);
+    content.onPaint = [this] (Graphics& g) { paintContent (g); };
+    content.onLayout = [this] { layoutContent(); };
 
-    addAndMakeVisible (display);
-    addAndMakeVisible (panel);
-    addAndMakeVisible (meter);
+    content.addAndMakeVisible (display);
+    content.addAndMakeVisible (panel);
+    content.addAndMakeVisible (meter);
     display.onSelectionChanged = [this] (int b) { panel.setBand (b); panel.resized(); panel.repaint(); };
     panel.onDelete = [this] { display.deleteBand (display.getSelected()); };
 
     analyzerBox.addItemList ({ "Off", "Pre", "Post", "Pre + Post" }, 1);
     rangeBox.addItemList ({ u8 ("± 3 dB"), u8 ("± 6 dB"), u8 ("± 12 dB"), u8 ("± 30 dB") }, 1);
-    addAndMakeVisible (analyzerBox);
-    addAndMakeVisible (rangeBox);
+    content.addAndMakeVisible (analyzerBox);
+    content.addAndMakeVisible (rangeBox);
     analyzerLabel.setText ("Analyseur", dontSendNotification);
     rangeLabel.setText (u8 ("Échelle"), dontSendNotification);
-    for (auto* l : { &analyzerLabel, &rangeLabel }) { l->setJustificationType (Justification::centredRight); addAndMakeVisible (*l); }
+    for (auto* l : { &analyzerLabel, &rangeLabel }) { l->setJustificationType (Justification::centredRight); content.addAndMakeVisible (*l); }
 
     for (auto* s : { &inSlider, &outSlider, &scaleSlider })
     {
         s->setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
         s->setTextBoxStyle (Slider::TextBoxBelow, false, 80, 18);
-        addAndMakeVisible (*s);
+        content.addAndMakeVisible (*s);
     }
     inSlider.setDoubleClickReturnValue (true, 0.0);
     outSlider.setDoubleClickReturnValue (true, 0.0);
@@ -35,45 +39,45 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     inLabel.setText (u8 ("Entrée"), dontSendNotification);
     outLabel.setText ("Sortie", dontSendNotification);
     scaleLabel.setText (u8 ("Échelle gain"), dontSendNotification);
-    for (auto* l : { &inLabel, &outLabel, &scaleLabel }) { l->setJustificationType (Justification::centred); l->setFont (Font (FontOptions (12.0f))); addAndMakeVisible (*l); }
+    for (auto* l : { &inLabel, &outLabel, &scaleLabel }) { l->setJustificationType (Justification::centred); l->setFont (Font (FontOptions (12.0f))); content.addAndMakeVisible (*l); }
 
     bypassBtn.setButtonText ("Bypass");
     bypassBtn.setColour (ToggleButton::tickColourId, Colour (0xffff7a59));
-    addAndMakeVisible (bypassBtn);
+    content.addAndMakeVisible (bypassBtn);
     bypassAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "bypass", bypassBtn);
 
-    // "Agrandir": grow the window to (almost) the whole screen, click again to restore
-    enlargeBtn.setButtonText ("Agrandir");
-    enlargeBtn.setTooltip (u8 ("Agrandir la fenêtre à la taille de l'écran (cliquez à nouveau pour revenir)"));
+    // "Taille": full-screen size toggle and interface scale (75 - 150 %)
+    enlargeBtn.setButtonText ("Taille");
+    enlargeBtn.setTooltip (u8 ("Agrandir la fenêtre à la taille de l'écran, ou changer l'échelle de l'interface"));
     enlargeBtn.onClick = [this]
     {
-        if (sizeBeforeEnlarge.isEmpty())
+        PopupMenu m;
+        m.addItem (1, sizeBeforeEnlarge.isEmpty() ? u8 ("Agrandir à la taille de l'écran") : u8 ("Revenir à la taille précédente"));
+        m.addSeparator();
+        m.addSectionHeader (u8 ("Échelle de l'interface"));
+        const int current = uiScalePercent();
+        for (int pct : { 75, 90, 100, 110, 125, 150 })
+            m.addItem (100 + pct, String (pct) + " %", true, pct == current);
+        Component::SafePointer<PrismEQEditor> safe (this);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&enlargeBtn), [safe] (int r)
         {
-            sizeBeforeEnlarge = getLocalBounds();
-            const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
-            const auto area = d != nullptr ? d->userArea : Rectangle<int> (0, 0, 1600, 900);
-            setSize (jlimit (1000, 2400, area.getWidth() - 40), jlimit (560, 1500, area.getHeight() - 90));
-            enlargeBtn.setButtonText (u8 ("Réduire"));
-        }
-        else
-        {
-            setSize (sizeBeforeEnlarge.getWidth(), sizeBeforeEnlarge.getHeight());
-            sizeBeforeEnlarge = {};
-            enlargeBtn.setButtonText ("Agrandir");
-        }
+            if (safe == nullptr || r <= 0) return;
+            if (r == 1) safe->toggleFullSize();
+            else safe->setUiScale (r - 100);
+        });
     };
-    addAndMakeVisible (enlargeBtn);
+    content.addAndMakeVisible (enlargeBtn);
 
     freezeBtn.setButtonText ("Geler");
     freezeBtn.setTooltip (u8 ("Figer le spectre pour l'examiner (l'audio n'est pas affecté)"));
     freezeBtn.setColour (TextButton::buttonOnColourId, Colour (0xff3d7ea6));
     freezeBtn.onClick = [this] { display.setFrozen (! display.isFrozen()); freezeBtn.setToggleState (display.isFrozen(), dontSendNotification); };
-    addAndMakeVisible (freezeBtn);
+    content.addAndMakeVisible (freezeBtn);
 
     analyzerSettingsBtn.setButtonText (u8 ("Réglages"));
     analyzerSettingsBtn.setTooltip (u8 ("Résolution, vitesse, lissage, inclinaison, échelle et plancher de l'analyseur"));
     analyzerSettingsBtn.onClick = [this] { display.showAnalyzerMenu(); };
-    addAndMakeVisible (analyzerSettingsBtn);
+    content.addAndMakeVisible (analyzerSettingsBtn);
 
     inAtt    = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "input", inSlider);
     outAtt   = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "output", outSlider);
@@ -86,7 +90,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
                                 "pour comparer à volume égal"));
     invertBtn.setButtonText (u8 ("Ø"));
     invertBtn.setTooltip (u8 ("Inverser la polarité (phase) du signal de sortie"));
-    for (auto* b : { &autoGainBtn, &invertBtn }) addAndMakeVisible (*b);
+    for (auto* b : { &autoGainBtn, &invertBtn }) content.addAndMakeVisible (*b);
     autoGainAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "autogain", autoGainBtn);
     invertAtt   = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "invert", invertBtn);
 
@@ -101,14 +105,14 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
                            "mais plus le retard est long. Basse : ~43 ms, Moyenne : ~85 ms, Haute : ~170 ms (à 48 kHz)."));
     latencyLabel.setFont (Font (FontOptions (11.0f)));
     latencyLabel.setJustificationType (Justification::centredRight);
-    for (Component* c : std::initializer_list<Component*> { &phaseBox, &resBox, &latencyLabel }) addAndMakeVisible (*c);
+    for (Component* c : std::initializer_list<Component*> { &phaseBox, &resBox, &latencyLabel }) content.addAndMakeVisible (*c);
     phaseAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "phasemode", phaseBox);
     resAtt   = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "linres", resBox);
 
     // ---- workflow: presets, undo / redo, A/B ----
     presetBtn.setTooltip (u8 ("Presets d'usine et presets personnels : charger, enregistrer, renommer, supprimer"));
     presetBtn.onClick = [this] { showPresetMenu(); };
-    addAndMakeVisible (presetBtn);
+    content.addAndMakeVisible (presetBtn);
 
     undoBtn.setTooltip (u8 ("Annuler (Ctrl+Z)"));
     redoBtn.setTooltip (u8 ("Rétablir (Ctrl+Y)"));
@@ -118,7 +122,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     abBtn.onClick = [this] { proc.toggleAB(); };
     copyAbBtn.setTooltip (u8 ("Copier le réglage actuel dans l'autre emplacement"));
     copyAbBtn.onClick = [this] { proc.copyToOtherSlot(); };
-    for (Component* b : std::initializer_list<Component*> { &undoBtn, &redoBtn, &abBtn, &copyAbBtn }) addAndMakeVisible (*b);
+    for (Component* b : std::initializer_list<Component*> { &undoBtn, &redoBtn, &abBtn, &copyAbBtn }) content.addAndMakeVisible (*b);
 
     analyzerBox.setTooltip (u8 ("Analyseur de spectre : avant l'EQ (Pre), après (Post) ou les deux"));
     rangeBox.setTooltip (u8 ("Échelle verticale de la courbe d'EQ"));
@@ -126,8 +130,9 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     rangeLabel.setVisible (false);
 
     setResizable (true, true);
-    setResizeLimits (1000, 560, 2400, 1500);
-    setSize (1240, 700);
+    const float s = uiScalePercent() / 100.0f;
+    setResizeLimits (roundToInt (1000 * s), roundToInt (560 * s), roundToInt (2400 * s), roundToInt (1500 * s));
+    setSize (roundToInt (1240 * s), roundToInt (700 * s));
     devSnapshot = std::make_unique<DevSnapshot> (*this, p, [this] { display.selectOnly (2); });
     startTimerHz (10);
 }
@@ -154,7 +159,7 @@ void PrismEQEditor::timerCallback()
 
     // phase mode: resolution only matters in linear mode; show the actual latency
     const bool linear = (int) proc.apvts.getRawParameterValue ("phasemode")->load() == 2;
-    if (resBox.isVisible() != linear) { resBox.setVisible (linear); resized(); }
+    if (resBox.isVisible() != linear) { resBox.setVisible (linear); layoutContent(); }
     const int lat = proc.getActiveLatency();
     const String latText = lat > 0 ? u8 ("Latence ") + String (roundToInt (lat * 1000.0 / proc.currentSampleRate.load())) + " ms"
                                    : u8 ("Latence 0");
@@ -285,10 +290,57 @@ void PrismEQEditor::showPresetMenu()
     });
 }
 
+int PrismEQEditor::uiScalePercent() const
+{
+    return jlimit (75, 150, (int) proc.apvts.state.getProperty ("uiScale", 100));
+}
+
+void PrismEQEditor::setUiScale (int percent)
+{
+    const float oldS = uiScalePercent() / 100.0f;
+    proc.apvts.state.setProperty ("uiScale", jlimit (75, 150, percent), nullptr);
+    const float s = uiScalePercent() / 100.0f;
+    const int logicalW = roundToInt (getWidth() / oldS), logicalH = roundToInt (getHeight() / oldS);
+    setResizeLimits (roundToInt (1000 * s), roundToInt (560 * s), roundToInt (2400 * s), roundToInt (1500 * s));
+    setSize (roundToInt (logicalW * s), roundToInt (logicalH * s));
+    resized();
+}
+
+void PrismEQEditor::toggleFullSize()
+{
+    if (sizeBeforeEnlarge.isEmpty())
+    {
+        sizeBeforeEnlarge = getLocalBounds();
+        const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
+        const auto area = d != nullptr ? d->userArea : Rectangle<int> (0, 0, 1600, 900);
+        const float s = uiScalePercent() / 100.0f;
+        setSize (jlimit (roundToInt (1000 * s), roundToInt (2400 * s), area.getWidth() - 40),
+                 jlimit (roundToInt (560 * s), roundToInt (1500 * s), area.getHeight() - 90));
+    }
+    else
+    {
+        setSize (sizeBeforeEnlarge.getWidth(), sizeBeforeEnlarge.getHeight());
+        sizeBeforeEnlarge = {};
+    }
+}
+
 void PrismEQEditor::paint (Graphics& g)
 {
     g.fillAll (kBg);
-    auto top = getLocalBounds().removeFromTop (42).reduced (14, 0);
+}
+
+void PrismEQEditor::resized()
+{
+    // lay the content out at its logical size, then scale it to the window
+    const float s = uiScalePercent() / 100.0f;
+    content.setTransform (AffineTransform::scale (s));
+    content.setBounds (0, 0, roundToInt (getWidth() / s), roundToInt (getHeight() / s));
+}
+
+void PrismEQEditor::paintContent (Graphics& g)
+{
+    g.fillAll (kBg);
+    auto top = content.getLocalBounds().removeFromTop (42).reduced (14, 0);
     g.setColour (kAccent);
     g.setFont (Font (FontOptions (21.0f, Font::bold)));
     g.drawText ("Prism", top, Justification::centredLeft);
@@ -296,9 +348,9 @@ void PrismEQEditor::paint (Graphics& g)
     g.drawText ("EQ", top.withTrimmedLeft (58), Justification::centredLeft);
 }
 
-void PrismEQEditor::resized()
+void PrismEQEditor::layoutContent()
 {
-    auto r = getLocalBounds();
+    auto r = content.getLocalBounds();
     auto top = r.removeFromTop (42).reduced (14, 8);
 
     // left: title, presets (+ undo / redo / A-B, step 8b)
