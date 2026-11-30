@@ -17,7 +17,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 6 | Stéréo (Stereo, L/R, M/S) | P1 | ✅ | Mesuré par le banc de test |
 | 7 | EQ dynamique | P1 | ✅ 👂 | 137/137 tests ; écoute et branchement sidechain dans Ableton à valider |
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ✅ 👂 | 163/163 tests ; MIDI : via le mapping d'Ableton (voir détail) |
-| 9 | Natural Phase / Linear Phase | P2 | ❌ | Non affichés dans l'interface (conforme) |
+| 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
 | 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | ❌ | |
 | 11 | Multi-instances | P3 | ❌ | |
 | 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
@@ -123,11 +123,27 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
   (bouton MIDI en haut à droite ou Ctrl+M, puis cliquer un paramètre de PrismEQ affiché via « Configure ») fait la même chose proprement.
 - ✅ État versionné (v4) ; migrations v1 → v4 testées
 
+### Modes de phase (étape 9) — `Source/dsp/PhaseFIR.*`, convolution JUCE
+- ✅ Trois algorithmes réellement différents (pas un renommage) :
+  - Zéro latence : filtres IIR numériques (bilinéaires) ;
+  - Naturelle : FIR à phase minimale construit sur l'amplitude **analogique** (cepstre) : courbe analogique exacte jusqu'à Nyquist
+    (bell 15 kHz à 44,1 kHz : 4,84 dB mesuré = 4,84 dB analogique, là où le zéro latence donne 1,17 dB), 0 latence, pas de pré-écho ;
+  - Linéaire : FIR symétrique (asymétrie mesurée 3·10⁻⁸), amplitude analogique (écart < 0,2 dB mesuré), aucune rotation de phase.
+- ✅ Latence annoncée à l'hôte : 2048 / 4096 / 8192 échantillons (résolutions Basse / Moyenne / Haute) ; 0 en Naturel et Zéro latence
+- ✅ Bypass en linéaire : signal direct retardé de la même latence (aligné, exact) ; sidechain retardé aussi
+- ✅ Bandes Mid/Side et L/R exactes en FIR (matrice stéréo 2×2 par fréquence, termes croisés traités par une 2e convolution)
+- ✅ Bandes dynamiques toujours actives (partie dynamique en IIR par-dessus le FIR) ; passe-tout toujours IIR
+- ✅ Changement de mode pendant la lecture sans clic (4 transitions testées) : fondu, attente de la latence, remontée
+- ✅ Modifier une bande en mode FIR : nouveau filtre calculé (20 fois/s max) et fondu enchaîné par JUCE
+- 👂 Interface : choix du mode et de la résolution (en bas à droite), latence affichée, courbe = celle du mode actif
+- ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
+  (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
+
 ## Bugs connus
 Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
 ## À noter
-- Paramètres : 8 globaux + 24 × 15 par bande = 368 (+ 1 « programme » ajouté par JUCE pour les presets d'usine) ; état version 4. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Paramètres : voir « Outils de développement » (370 + 1 programme, état v5). Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
 - Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
 
 ## Commandes
@@ -143,6 +159,10 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
   Corrigés en route : détecteur crête lisant 1 dB trop bas, « RMS » qui suivait les crêtes ; état sauvegardé incomplet (valeurs par défaut non écrites).
 - 30/11/2026 — Étape 8 : presets (usine + utilisateur), Undo/Redo, A/B, gain auto, inversion de phase, copier/coller de bandes, état v4 — 163/163 tests.
   Le test d'ouverture de fenêtres ne tourne plus sur le PC (il volait le premier plan aux jeux) : GitHub uniquement.
+- 30/11/2026 — Étape 9 : modes de phase Naturelle et Linéaire (FIR + convolution), latence annoncée, alignements, état v5 — 189/189 tests.
+  Corrigés en route : phase analogique brute impossible à Nyquist (→ phase minimale par cepstre) ; clic au passage en linéaire (→ attente de la latence avant la remontée).
 
 ## Outils de développement
-- `PRISMEQ_SNAPSHOT=<fichier.png>` + version Standalone : crée 4 bandes de démonstration (si le plugin est vide), enregistre une capture de la fenêtre et quitte. Sert à vérifier la mise en page sans DAW.
+- `PrismEQSnapshot.exe [mode de phase]` avec `PRISMEQ_SNAPSHOT=<fichier.png>` : dessine l'interface **hors écran** (aucune fenêtre,
+  ne vole pas le premier plan) avec 4 bandes de démonstration et enregistre l'image. Sert à vérifier la mise en page sans DAW.
+- Paramètres : 10 globaux + 24 × 15 = 370 (+ 1 « programme ») ; état version 5.

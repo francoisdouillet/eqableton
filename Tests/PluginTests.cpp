@@ -16,6 +16,7 @@
 #include "../Source/PresetManager.h"
 #include "../Source/UndoHistory.h"
 #include "../Source/BandClipboard.h"
+#include "../Source/dsp/PhaseFIR.h"
 
 using namespace juce;
 
@@ -222,7 +223,7 @@ void testLoad()
     check ("Nom du plugin = PrismEQ", r.p->getName() == "PrismEQ", r.p->getName());
     // 6 global + 24 x 10 band parameters; our own "Bypass" is the host bypass (no extra wrapper parameter)
     const auto& ps = r.p->getParameters();
-    check ("369 parametres exposes a l'hote (8 globaux + 24 x 15 + 1 programme)", ps.size() == 369, String (ps.size()));
+    check ("371 parametres exposes a l'hote (10 globaux + 24 x 15 + 1 programme)", ps.size() == 371, String (ps.size()));
     auto* bypass = r.p->getBypassParameter();
     check ("Le bypass de l'hote est le parametre Bypass de PrismEQ", bypass != nullptr && bypass->getName (64) == "Bypass",
            bypass != nullptr ? bypass->getName (64) : String ("aucun"));
@@ -447,7 +448,7 @@ void testState()
         MemoryBlock inner;
         if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
         auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
-        check ("L'etat sauvegarde porte un numero de version (4)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 4,
+        check ("L'etat sauvegarde porte un numero de version (5)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 5,
                xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
 
         // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
@@ -491,7 +492,7 @@ void testState()
         {
             if (mismatches++ == 0) first = params[i]->getName (64) + " " + String (values[(size_t) i]) + " -> " + String (params[i]->getValue());
         }
-    check ("Les 369 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
+    check ("Les 371 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
 }
 
 void testTextEntry()
@@ -897,6 +898,216 @@ void testPresets()
     }
 }
 
+// --- FIR design for Natural / Linear phase (pure module) ---
+double kernelDb (const std::vector<float>& h, double f, double sr)
+{
+    std::complex<double> acc;
+    for (size_t n = 0; n < h.size(); ++n) acc += (double) h[n] * std::polar (1.0, -2.0 * MathConstants<double>::pi * f * (double) n / sr);
+    return 20.0 * std::log10 (jmax (std::abs (acc), 1e-12));
+}
+
+void testFirDesign()
+{
+    section ("Conception des filtres FIR (modes Naturel et Lineaire)");
+    const double sr = 48000;
+    {
+        const auto dig = eq::design (eq::Bell, 1000, 6, 1, 1, sr);
+        double worst = 0;
+        for (double f : { 100.0, 500.0, 1000.0, 2000.0 }) worst = jmax (worst, std::abs (eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, 1, f) - eq::magnitudeDb (dig, f, sr)));
+        check ("Prototype analogique = filtre numerique loin de Nyquist (< 0.05 dB)", worst < 0.05, db (worst));
+        const double cut = eq::analogMagnitudeDb (eq::LowCut, 100, 0, 0.7071, 3, 100.0);
+        check ("Coupe-bas analogique 24 dB/oct : -3.01 dB a la coupure", std::abs (cut + 3.01) < 0.02, db (cut));
+    }
+    {
+        const auto id = eq::designFir ({}, sr, 8192, true);
+        float rest = 0; for (int i = 0; i < 8192; ++i) if (i != 4096) rest = jmax (rest, std::abs (id.ll[(size_t) i]));
+        check ("Lineaire sans bande : impulsion unique au centre (latence 4096)", id.latency == 4096 && std::abs (id.ll[4096] - 1.0f) < 1e-4f && rest < 1e-5f,
+               "centre " + String (id.ll[4096], 5) + ", reste " + String (rest));
+        const auto idn = eq::designFir ({}, sr, 8192, false);
+        check ("Naturel sans bande : impulsion a t = 0 (latence 0)", idn.latency == 0 && std::abs (idn.ll[0] - 1.0f) < 1e-4f);
+    }
+    {
+        std::vector<eq::FirBand> bands { { eq::Bell, 1, eq::StereoBoth, 1000, 6, 1 }, { eq::LowCut, 3, eq::StereoBoth, 80, 0, 0.7071 } };
+        const auto k = eq::designFir (bands, sr, 8192, true);
+        float asym = 0;
+        for (int i = 1; i < 4096; ++i) asym = jmax (asym, std::abs (k.ll[(size_t) (4096 - i)] - k.ll[(size_t) (4096 + i)]));
+        check ("Lineaire : reponse impulsionnelle symetrique (phase lineaire)", asym < 1e-5f, "ecart " + String (asym));
+        double worst = 0; String where;
+        for (double f : { 200.0, 700.0, 1000.0, 3000.0, 10000.0 })
+        {
+            const double m = kernelDb (k.ll, f, sr), e = eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, 1, f) + eq::analogMagnitudeDb (eq::LowCut, 80, 0, 0.7071, 3, f);
+            if (std::abs (m - e) > worst) { worst = std::abs (m - e); where = String (f, 0) + " Hz"; }
+        }
+        check ("Lineaire : amplitude = prototype analogique (< 0.1 dB, 200 Hz - 10 kHz)", worst < 0.1, db (worst) + " a " + where);
+        check ("Bandes stereo seulement : pas de termes croises", ! k.cross);
+    }
+    {
+        std::vector<eq::FirBand> ms { { eq::Bell, 1, eq::MidOnly, 1000, 6, 1 } };
+        const auto k = eq::designFir (ms, sr, 4096, true);
+        check ("Bande Mid : termes croises L<->R presents", k.cross);
+    }
+    {
+        // Natural vs zero latency near Nyquist: bell +6 dB at 15 kHz, Q 1, at 44.1 kHz
+        const double sr2 = 44100;
+        const auto k = eq::designFir ({ { eq::Bell, 1, eq::StereoBoth, 15000, 6, 1 } }, sr2, 8192, false);
+        const double nat = kernelDb (k.ll, 19000, sr2), ana = eq::analogMagnitudeDb (eq::Bell, 15000, 6, 1, 1, 19000);
+        const double iir = eq::magnitudeDb (eq::design (eq::Bell, 15000, 6, 1, 1, sr2), 19000, sr2);
+        check ("Naturel : suit la courbe analogique pres de Nyquist (19 kHz, < 0.3 dB)", std::abs (nat - ana) < 0.3, "naturel " + db (nat) + " / analogique " + db (ana));
+        check ("... la ou le mode zero latence s'en ecarte (> 1 dB) : algorithmes vraiment differents", std::abs (iir - ana) > 1.0, "zero latence " + db (iir));
+        int peak = 0; for (int i = 1; i < 8192; ++i) if (std::abs (k.ll[(size_t) i]) > std::abs (k.ll[(size_t) peak])) peak = i;
+        check ("Naturel : reponse causale, energie au debut (pas de pre-echo)", peak < 8, "pic a l'echantillon " + String (peak));
+    }
+}
+
+// --- Natural / Linear phase, measured on the hosted VST3 ---
+// Phase changes are applied by the plugin's message-thread timer and an audio fade:
+// let both run (as they would in a DAW) before measuring.
+void setPhaseMode (Rig& r, int mode, int res = 1)
+{
+    r.param ("Mode de phase")->setValueNotifyingHost (mode / 2.0f);
+    r.param ("Resolution phase lineaire")->setValueNotifyingHost (res / 2.0f);
+    for (int i = 0; i < 3; ++i)
+    {
+        r.settle (0.1);
+        MessageManager::getInstance()->runDispatchLoopUntil (120);
+    }
+    r.settle (0.5);
+}
+
+// Impulse response of the plugin (after the current settings have settled)
+AudioBuffer<float> impulseResponse (Rig& r, int length)
+{
+    r.settle (0.3);
+    AudioBuffer<float> io (2, length);
+    io.clear();
+    io.setSample (0, 0, 1.0f);
+    io.setSample (1, 0, 1.0f);
+    r.run (io);
+    return io;
+}
+
+void testPhaseModes()
+{
+    section ("Modes de phase sur le VST3 (latence, amplitude, symetrie, bypass, M/S, dynamique)");
+    {
+        Rig r (48000, 512);
+        int lat[3];
+        for (int res = 0; res < 3; ++res) { setPhaseMode (r, 2, res); lat[res] = r.p->getLatencySamples(); }
+        check ("Lineaire : latence annoncee a l'hote 2048 / 4096 / 8192 selon la resolution", lat[0] == 2048 && lat[1] == 4096 && lat[2] == 8192,
+               String (lat[0]) + " / " + String (lat[1]) + " / " + String (lat[2]));
+        setPhaseMode (r, 1);
+        const int ln = r.p->getLatencySamples();
+        setPhaseMode (r, 0);
+        check ("Naturel et zero latence : latence 0", ln == 0 && r.p->getLatencySamples() == 0, String (ln) + " / " + String (r.p->getLatencySamples()));
+    }
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1);
+        r.band (1, eq::LowCut, 80, 0, 0.7071f, 3);
+        setPhaseMode (r, 2);
+        double worst = 0; String where;
+        for (double f : { 200.0, 700.0, 1000.0, 3000.0, 10000.0 })
+        {
+            const double m = r.sineGain (f)[0];
+            const double e = eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, 1, f) + eq::analogMagnitudeDb (eq::LowCut, 80, 0, 0.7071, 3, f);
+            if (std::abs (m - e) > worst) { worst = std::abs (m - e); where = String (f, 0) + " Hz : " + db (m) + " / " + db (e); }
+        }
+        check ("Lineaire : amplitude mesuree = courbe analogique (< 0.2 dB)", worst < 0.2, "pire " + where);
+
+        const int lat = r.p->getLatencySamples();
+        auto ir = impulseResponse (r, lat * 2 + 64);
+        int peak = 0;
+        for (int i = 0; i < ir.getNumSamples(); ++i) if (std::abs (ir.getSample (0, i)) > std::abs (ir.getSample (0, peak))) peak = i;
+        float asym = 0;
+        for (int k = 1; k < lat; ++k) asym = jmax (asym, std::abs (ir.getSample (0, peak - k) - ir.getSample (0, peak + k)));
+        check ("Lineaire : reponse impulsionnelle centree sur la latence et symetrique", peak == lat && asym < 1e-4f,
+               "pic a " + String (peak) + " (latence " + String (lat) + "), asymetrie " + String (asym));
+    }
+    {
+        Rig r (48000, 512);
+        setPhaseMode (r, 2);
+        const int lat = r.p->getLatencySamples();
+        auto ir = impulseResponse (r, lat + 256);
+        float rest = 0;
+        for (int i = 0; i < ir.getNumSamples(); ++i) if (i != lat) rest = jmax (rest, std::abs (ir.getSample (0, i)));
+        check ("Lineaire sans bande : signal intact, simplement retarde de la latence", std::abs (ir.getSample (0, lat) - 1.0f) < 1e-3f && rest < 1e-4f,
+               "impulsion " + String (ir.getSample (0, lat), 5) + ", reste " + String (rest));
+
+        r.band (0, eq::Bell, 1000, 9, 1);
+        r.param ("Bypass")->setValueNotifyingHost (1.0f);
+        r.settle (0.3);
+        const int n = 24000;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        Random rnd (21);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) { const float v = rnd.nextFloat() - 0.5f; io.setSample (c, i, v); ref.setSample (c, i, v); }
+        r.run (io);
+        float maxDiff = 0;
+        for (int c = 0; c < 2; ++c) for (int i = lat; i < n; ++i) maxDiff = jmax (maxDiff, std::abs (io.getSample (c, i) - ref.getSample (c, i - lat)));
+        check ("Lineaire + bypass : signal direct retarde de la meme latence (aligne, exact)", maxDiff == 0.0f, "ecart " + String (maxDiff));
+    }
+    {
+        Rig r (44100, 512);
+        r.band (0, eq::Bell, 15000, 6, 1);
+        setPhaseMode (r, 1);
+        const double nat = r.sineGain (19000)[0], ana = eq::analogMagnitudeDb (eq::Bell, 15000, 6, 1, 1, 19000);
+        check ("Naturel : 19 kHz suit la courbe analogique (< 0.3 dB)", std::abs (nat - ana) < 0.3, db (nat) + " / " + db (ana));
+        auto ir = impulseResponse (r, 4096);
+        int peak = 0;
+        for (int i = 0; i < ir.getNumSamples(); ++i) if (std::abs (ir.getSample (0, i)) > std::abs (ir.getSample (0, peak))) peak = i;
+        check ("Naturel : aucune latence, pas de pre-echo (energie des le debut)", peak < 8, "pic a " + String (peak));
+        setPhaseMode (r, 0);
+        const double zl = r.sineGain (19000)[0];
+        check ("Retour en zero latence : courbe numerique classique (differente pres de Nyquist)", std::abs (zl - ana) > 1.0, db (zl));
+    }
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1, 1, eq::MidOnly);
+        r.band (1, eq::Bell, 1000, -12, 1, 1, eq::SideOnly);
+        setPhaseMode (r, 2);
+        const auto g = r.sineGain (1000);
+        const auto side = r.sineGain (1000, 0.25f, -0.25f);
+        check ("Lineaire M/S : signal centre -> +6 dB (Mid) ; signal Side -> -12 dB (Side)",
+               std::abs (g[0] - 6) < 0.1 && std::abs (g[1] - 6) < 0.1 && std::abs (side[0] + 12) < 0.1 && std::abs (side[1] + 12) < 0.1,
+               "centre " + db (g[0]) + " / side " + db (side[0]));
+    }
+    {
+        Rig r (48000, 512);
+        setupDynamic (r, -12.0f);
+        setPhaseMode (r, 2);
+        const double low = r.sineGain (1000, 0.01f, 0.01f)[0], high = r.sineGain (1000, 0.7f, 0.7f)[0];
+        check ("Lineaire : bande dynamique toujours active (0 dB sous le seuil, -12 dB au-dessus)", std::abs (low) < 0.3 && std::abs (high + 12) < 1.0,
+               db (low) + " / " + db (high));
+    }
+    {
+        // Switching mode while playing: fade out / switch / (wait for the latency) / fade in, no click
+        const char* names[] = { "zero latence", "naturel", "lineaire" };
+        const std::pair<int, int> moves[] = { { 0, 2 }, { 2, 0 }, { 0, 1 }, { 1, 2 } };
+        for (auto [from, to] : moves)
+        {
+            Rig r (48000, 256);
+            r.band (0, eq::Bell, 1000, 6, 1);
+            setPhaseMode (r, from);
+            const int n = 48000;
+            AudioBuffer<float> io (2, n);
+            for (int i = 0; i < n; ++i) for (int c = 0; c < 2; ++c) io.setSample (c, i, 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / 48000.0));
+            MidiBuffer midi;
+            const int at = 12032;
+            for (int s = 0; s < n; s += 256)
+            {
+                if (s == at)
+                {
+                    r.param ("Mode de phase")->setValueNotifyingHost (to / 2.0f);
+                    MessageManager::getInstance()->runDispatchLoopUntil (150);
+                }
+                AudioBuffer<float> view (io.getArrayOfWritePointers(), 2, s, jmin (256, n - s));
+                r.p->processBlock (view, midi);
+            }
+            const double k = clickRatio (io, 0, at - 480, n - 1, 2.0 * MathConstants<double>::pi * 1000.0 / 48000.0);
+            check ("Passage " + String (names[from]) + " -> " + names[to] + " pendant la lecture : pas de clic", k < 1.5, String (k, 2));
+        }
+    }
+}
+
 // --- Copy / paste of bands (text format exchanged through the system clipboard) ---
 void testClipboard()
 {
@@ -1299,6 +1510,8 @@ int main (int argc, char* argv[])
         testUndo();
         testAutoGainInvert();
         testClipboard();
+        testFirDesign();
+        testPhaseModes();
     }
     catch (const std::exception& e)
     {

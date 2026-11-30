@@ -14,7 +14,10 @@ public:
         : editor (editorToCapture), proc (p), select (std::move (selectDemoBand))
     {
         path = juce::SystemStats::getEnvironmentVariable ("PRISMEQ_SNAPSHOT", {});
-        if (path.isNotEmpty() && juce::JUCEApplicationBase::isStandaloneApp())
+        // never inside a DAW: only the standalone app or the off-screen snapshot tool
+        const bool devHost = p.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+                          || p.wrapperType == juce::AudioProcessor::wrapperType_Undefined;
+        if (path.isNotEmpty() && devHost)
         {
             setupDemo();
             startTimer (2000);
@@ -54,7 +57,7 @@ private:
         juce::FileOutputStream out (f);
         juce::PNGImageFormat().writeImageToStream (img, out);
         out.flush();
-        juce::JUCEApplicationBase::quit();
+        if (juce::JUCEApplicationBase::isStandaloneApp()) juce::JUCEApplicationBase::quit();
     }
 
     juce::Component& editor;

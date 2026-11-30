@@ -24,8 +24,81 @@ PrismEQProcessor::PrismEQProcessor()
     bypassParam  = apvts.getParameter ("bypass");
     autoGain     = apvts.getRawParameterValue ("autogain");
     invert       = apvts.getRawParameterValue ("invert");
+    // zero added latency, efficient for long kernels (head of 256 samples, rest in larger partitions)
+    convDirect = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 256 }, convQueue);
+    convCross  = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 256 }, convQueue);
     addListener (&gestureListener);
     startTimerHz (20);
+}
+
+//==============================================================================
+// Natural / Linear phase: kernel design on the message thread
+
+void PrismEQProcessor::updatePhaseEngine (bool force)
+{
+    const int mode = (int) apvts.getRawParameterValue ("phasemode")->load();
+    const int res  = (int) apvts.getRawParameterValue ("linres")->load();
+    const double rate = currentSampleRate.load();
+    const int N = mode == 2 ? (4096 << jlimit (0, 2, res)) : (rate > 50000.0 ? 16384 : 8192);
+    const float scale = gainScale->load() * 0.01f;
+
+    // everything the kernels depend on
+    std::vector<float> key { (float) mode, (float) N, (float) rate };
+    std::vector<eq::FirBand> firBands;
+    if (mode != 0)
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            const auto& p = bp[(size_t) b];
+            if (p.used->load() < 0.5f || p.on->load() < 0.5f || (int) p.type->load() == eq::AllPass) continue;
+            eq::FirBand fb;
+            fb.type = (int) p.type->load(); fb.slope = (int) p.slope->load(); fb.mode = (int) p.stereo->load();
+            fb.freq = p.freq->load(); fb.gainDb = p.gain->load() * scale; fb.q = p.q->load();
+            firBands.push_back (fb);
+            key.insert (key.end(), { (float) fb.type, (float) fb.slope, (float) fb.mode, (float) fb.freq, (float) fb.gainDb, (float) fb.q });
+        }
+
+    if (! force && key == lastFirKey) return;
+    const bool configChanged = force || lastFirKey.size() < 3 || key[0] != lastFirKey[0] || key[1] != lastFirKey[1] || key[2] != lastFirKey[2];
+    lastFirKey = key;
+
+    int latency = 0;
+    if (mode != 0)
+    {
+        const auto k = eq::designFir (firBands, rate, N, mode == 2);
+        auto toBuffer = [N] (const std::vector<float>& a, const std::vector<float>& b)
+        {
+            AudioBuffer<float> buf (2, N);
+            buf.copyFrom (0, 0, a.data(), N);
+            buf.copyFrom (1, 0, b.data(), N);
+            return buf;
+        };
+        convDirect->loadImpulseResponse (toBuffer (k.ll, k.rr), rate, dsp::Convolution::Stereo::yes,
+                                         dsp::Convolution::Trim::no, dsp::Convolution::Normalise::no);
+        if (k.cross)
+        {
+            // the cross engine is fed with (R, L): its outputs are rl*R (to L) and lr*L (to R)
+            convCross->loadImpulseResponse (toBuffer (k.rl, k.lr), rate, dsp::Convolution::Stereo::yes,
+                                            dsp::Convolution::Trim::no, dsp::Convolution::Normalise::no);
+            crossActive.store (true);
+            lastCrossAt = ticks;
+        }
+        else if (crossActive.load())
+        {
+            AudioBuffer<float> silence (2, 64);
+            silence.clear();
+            convCross->loadImpulseResponse (std::move (silence), rate, dsp::Convolution::Stereo::yes,
+                                            dsp::Convolution::Trim::no, dsp::Convolution::Normalise::no);
+        }
+        latency = k.latency;
+    }
+
+    if (configChanged)
+    {
+        pubMode.store (mode);
+        pubLatency.store (latency);
+        pubSerial.fetch_add (1, std::memory_order_release);
+        if (getLatencySamples() != latency) setLatencySamples (latency);
+    }
 }
 
 PrismEQProcessor::~PrismEQProcessor()
@@ -72,6 +145,18 @@ float PrismEQProcessor::computeAutoGainDb (const std::array<BandParams, kNumBand
 void PrismEQProcessor::timerCallback()
 {
     autoGainDb.store (computeAutoGainDb (bp, gainScale->load() * 0.01f, currentSampleRate.load()));
+    ++ticks;
+    updatePhaseEngine (false);
+    // the cross engine keeps running 0.5 s after its last use, so its fade-out can finish
+    if (crossActive.load() && ticks - lastCrossAt > 10 && pubMode.load() != 0)
+    {
+        bool needed = false;
+        for (auto& p : bp)
+            needed = needed || (p.used->load() > 0.5f && p.on->load() > 0.5f && (int) p.stereo->load() >= eq::MidOnly
+                                && (int) p.type->load() != eq::AllPass);
+        if (! needed) crossActive.store (false);
+        else lastCrossAt = ticks;
+    }
 }
 
 //==============================================================================
@@ -147,6 +232,21 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
     for (auto& b : bands) b.prepare (sr);
     solo.prepare (sr);
     dry.setSize (2, kMaxChunk);
+
+    // phase engine: load the kernels for the current settings, then prepare (makes them active)
+    updatePhaseEngine (true);
+    const dsp::ProcessSpec spec { sampleRate, (uint32) kMaxChunk, 2 };
+    convDirect->prepare (spec);
+    convCross->prepare (spec);
+    crossBuf.setSize (2, kMaxChunk);
+    dryDelay.prepare (8192, kMaxChunk);
+    scDelay.prepare (8192, kMaxChunk);
+    activeMode = pubMode.load();
+    activeLatency = pubLatency.load();
+    activeSerial = pubSerial.load();
+    switching = false;
+    modeFade.reset (sampleRate, 0.015);
+    modeFade.setCurrentAndTargetValue (1.0f);
     outSmooth.reset (sampleRate, 0.05);
     autoGainDb.store (computeAutoGainDb (bp, gainScale->load() * 0.01f, sampleRate));
     outSmooth.setCurrentAndTargetValue (outputTarget());
@@ -204,16 +304,44 @@ void PrismEQProcessor::process (AudioBuffer<float>& buffer, bool forceBypass)
         const int len = jmin (kMaxChunk, n - start);
         AudioBuffer<float> view (buffer.getArrayOfWritePointers(), nch, start, len);
         processChunk (view, scPtr[0] != nullptr ? scPtr[0] + start : nullptr,
-                            scPtr[1] != nullptr ? scPtr[1] + start : nullptr, forceBypass);
+                            scPtr[1] != nullptr && scPtr[1] != scPtr[0] ? scPtr[1] + start : nullptr, forceBypass);
     }
 }
 
-void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, const float* scL, const float* scR, bool forceBypass)
+void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, float* scR, bool forceBypass)
 {
     const int n = buffer.getNumSamples();
     const int nch = buffer.getNumChannels();
     float* L = buffer.getWritePointer (0);
     float* R = nch > 1 ? buffer.getWritePointer (1) : nullptr;
+
+    // ---- phase mode change: fade the processed signal out, switch, fade back in ----
+    const int serial = pubSerial.load (std::memory_order_acquire);
+    if (serial != activeSerial && ! switching)
+    {
+        switching = true;
+        modeFade.setTargetValue (0.0f);
+    }
+    if (switching && modeFade.getCurrentValue() <= 0.0f && ! modeFade.isSmoothing())
+    {
+        activeMode = pubMode.load();
+        activeLatency = pubLatency.load();
+        activeSerial = serial;
+        switching = false;
+        convDirect->reset();
+        convCross->reset();
+        dryDelay.clear();
+        scDelay.clear();
+        // a delaying (linear) engine only outputs sound `latency` samples after its reset:
+        // stay muted until then, so the sound fades in instead of starting abruptly
+        holdSilence = activeMode != 0 ? activeLatency : 0;
+    }
+    if (! switching && modeFade.getTargetValue() < 1.0f)
+    {
+        if (holdSilence <= 0) modeFade.setTargetValue (1.0f);
+        else holdSilence -= n;
+    }
+    const bool fir = activeMode != 0;
 
     // A NaN/Inf from upstream would poison the filter states forever: replace it by silence.
     for (int ch = 0; ch < nch; ++ch)
@@ -223,9 +351,18 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, const float* sc
             if (! std::isfinite (d[i])) d[i] = 0.0f;
     }
 
-    // Keep the untouched input for the bypass crossfade
+    // Keep the untouched input for the bypass crossfade; in linear phase it is delayed by the
+    // reported latency so bypassing does not shift the audio in time.
     for (int ch = 0; ch < nch; ++ch)
         dry.copyFrom (ch, 0, buffer, ch, 0, n);
+    dryDelay.process (dry.getArrayOfWritePointers(), nch, n, activeLatency);
+
+    // the sidechain must be delayed like the main signal, or dynamic bands would react early
+    {
+        float* sc[2] = { scL, scR };
+        if (scL != nullptr) scDelay.process (sc, scR != nullptr ? 2 : 1, n, activeLatency);
+        if (scR == nullptr) scR = scL;
+    }
 
     // Input gain
     inSmooth.setTargetValue (Decibels::decibelsToGain (inGain->load()));
@@ -234,6 +371,28 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, const float* sc
 
     const bool analyze = analyzerActive.load();
     if (analyze) pushAnalyzer (preFifo, L, R, n);
+
+    // ---- Natural / Linear phase: static curve as FIR convolution ----
+    if (fir)
+    {
+        const bool cross = R != nullptr && crossActive.load();
+        if (cross)
+        {
+            crossBuf.copyFrom (0, 0, R, n);   // cross engine input is (R, L)
+            crossBuf.copyFrom (1, 0, L, n);
+        }
+        {
+            dsp::AudioBlock<float> block (buffer);
+            convDirect->process (dsp::ProcessContextReplacing<float> (block));
+        }
+        if (cross)
+        {
+            dsp::AudioBlock<float> block (crossBuf.getArrayOfWritePointers(), 2, (size_t) n);
+            convCross->process (dsp::ProcessContextReplacing<float> (block));
+            FloatVectorOperations::add (L, crossBuf.getReadPointer (0), n);
+            FloatVectorOperations::add (R, crossBuf.getReadPointer (1), n);
+        }
+    }
 
     // ---- EQ bands (always run, even when bypassed, so un-bypassing is seamless) ----
     const float scale = gainScale->load() * 0.01f;
@@ -260,6 +419,13 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, const float* sc
             s.releaseMs      = p.rel->load();
             s.rms            = p.det->load() > 0.5f;
             s.external       = p.src->load() > 0.5f;
+            if (fir && s.type != eq::AllPass)
+            {
+                // the static curve is in the FIR; the IIR band only carries the dynamic movement
+                // (all-pass bands are phase tools and always stay IIR)
+                if (s.dynOn && eq::hasGain (s.type) && std::abs (s.dynRangeDb) > 0.05) s.gainDb = 0.0;
+                else s.active = false;
+            }
             bands[(size_t) b].process (s, L + start, R != nullptr ? R + start : nullptr, len, smoothA,
                                        scL != nullptr ? scL + start : nullptr, scR != nullptr ? scR + start : nullptr);
         }
@@ -289,6 +455,10 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, const float* sc
     outSmooth.setTargetValue (outputTarget());
     if (outSmooth.isSmoothing() || std::abs (outSmooth.getCurrentValue() - 1.0f) > 1e-6f)
         outSmooth.applyGain (buffer, n);
+
+    // phase mode switch fade (processed signal only)
+    if (modeFade.isSmoothing() || modeFade.getCurrentValue() < 1.0f)
+        modeFade.applyGain (buffer, n);
 
     // ---- global bypass: linear crossfade processed -> dry ----
     bypassMix.setTargetValue (forceBypass || bypass->load() > 0.5f ? 1.0f : 0.0f);

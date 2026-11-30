@@ -723,11 +723,17 @@ void EQDisplay::computeCurves()
         const double g = (double) p.gain->load() * sc + (double) proc.dynGainDb[(size_t) b].load();
         const auto cas = eq::design (type, p.freq->load(), g, p.q->load(), (int) p.slope->load(), sr);
         const bool on = p.on->load() > 0.5f;
+        // the curve shows what the running engine does: digital IIR in zero-latency mode,
+        // the analog prototype in Natural / Linear (FIR) modes
+        const bool analog = proc.getActivePhaseMode() != 0 && type != eq::AllPass;
 
         v.resize ((size_t) cols);
         for (int c = 0; c < cols; ++c)
         {
-            v[(size_t) c] = colFreq[(size_t) c] < sr * 0.5 ? (float) eq::magnitudeDb (cas, colFreq[(size_t) c], sr) : v[(size_t) jmax (0, c - 1)];
+            const double f = colFreq[(size_t) c];
+            if (f >= sr * 0.5) v[(size_t) c] = v[(size_t) jmax (0, c - 1)];
+            else v[(size_t) c] = (float) (analog ? eq::analogMagnitudeDb (type, p.freq->load(), g, p.q->load(), (int) p.slope->load(), f)
+                                                 : eq::magnitudeDb (cas, f, sr));
             if (on) total[(size_t) c] += v[(size_t) c];
         }
     }
@@ -974,16 +980,23 @@ void EQDisplay::paint (Graphics& g)
                                          bpar.q->load(), (int) bpar.slope->load(), sr);
             const auto stat = eq::design ((int) bpar.type->load(), bpar.freq->load(), bpar.gain->load() * sc,
                                           bpar.q->load(), (int) bpar.slope->load(), sr);
+            const bool analog = proc.getActivePhaseMode() != 0;
+            auto mag = [&] (const eq::Cascade& cas, double gainDb, double f)
+            {
+                f = jmin (f, sr * 0.49);
+                return (float) (analog ? eq::analogMagnitudeDb ((int) bpar.type->load(), bpar.freq->load(), gainDb, bpar.q->load(), (int) bpar.slope->load(), f)
+                                       : eq::magnitudeDb (cas, f, sr));
+            };
+            const double gExt = (bpar.gain->load() + bpar.dyn->load()) * sc, gStat = bpar.gain->load() * sc;
             Path extP, zone;
             for (int c = 0; c < cols; ++c)
             {
-                const double f = colFreq[(size_t) c];
-                const float ye = clampY ((float) eq::magnitudeDb (ext, jmin (f, sr * 0.49), sr));
+                const float ye = clampY (mag (ext, gExt, colFreq[(size_t) c]));
                 c == 0 ? extP.startNewSubPath (colX (c), ye) : extP.lineTo (colX (c), ye);
             }
             zone = extP;
             for (int c = cols - 1; c >= 0; --c)
-                zone.lineTo (colX (c), clampY ((float) eq::magnitudeDb (stat, jmin (colFreq[(size_t) c], sr * 0.49), sr)));
+                zone.lineTo (colX (c), clampY (mag (stat, gStat, colFreq[(size_t) c])));
             zone.closeSubPath();
             g.setColour (col.withAlpha (0.12f));
             g.fillPath (zone);

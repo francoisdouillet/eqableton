@@ -6,6 +6,9 @@
 #include "dsp/EQBand.h"
 #include "dsp/AnalyzerFifo.h"
 #include "dsp/BandSolo.h"
+#include "dsp/PhaseFIR.h"
+#include "dsp/DelayLine.h"
+#include <juce_dsp/juce_dsp.h>
 #include "PresetManager.h"
 #include "UndoHistory.h"
 
@@ -18,7 +21,8 @@ public:
     //  2 = adds "input" and "bypass" parameters, All Pass band type
     //  3 = dynamic EQ: per-band on/off, attack, release, detection, source (sidechain bus)
     //  4 = "autogain" and "invert" (phase) parameters
-    static constexpr int kStateVersion = 4;
+    //  5 = "phasemode" (zero latency / natural / linear) and "linres" parameters
+    static constexpr int kStateVersion = 5;
 
     PrismEQProcessor();
     ~PrismEQProcessor() override;
@@ -110,8 +114,32 @@ public:
     std::atomic<float> autoGainDb { 0.0f };
     static float computeAutoGainDb (const std::array<BandParams, kNumBands>&, float gainScale, double sampleRate);
 
+    // Phase mode actually running (0 zero latency, 1 natural, 2 linear) and its latency (samples).
+    int getActivePhaseMode() const { return pubMode.load(); }
+    int getActiveLatency() const   { return pubLatency.load(); }
+
 private:
-    void processChunk (juce::AudioBuffer<float>&, const float* scL, const float* scR, bool forceBypass);
+    // ---- Natural / Linear phase engine ----
+    // The message thread designs the FIR kernels (PhaseFIR) whenever the bands change and
+    // hands them to the convolution engines (wait-free, crossfaded by JUCE). A change of
+    // mode or resolution is "published" with a new serial; the audio thread then fades the
+    // processed signal out (15 ms), switches mode / latency / delays, and fades back in.
+    void updatePhaseEngine (bool force);
+    juce::dsp::ConvolutionMessageQueue convQueue { 64 };   // must outlive the convolutions below
+    std::unique_ptr<juce::dsp::Convolution> convDirect, convCross;
+    juce::AudioBuffer<float> crossBuf;
+    eq::DelayLine dryDelay, scDelay;
+    std::vector<float> lastFirKey;                 // message thread: what the loaded kernels were built from
+    int lastCrossAt = 0, ticks = 0;                // message thread: keeps cross conv alive briefly after use
+    std::atomic<int> pubMode { 0 }, pubLatency { 0 }, pubSerial { 0 };
+    std::atomic<bool> crossActive { false };
+    int activeMode = 0, activeLatency = 0, activeSerial = 0;   // audio thread
+    bool switching = false;                                     // audio thread
+    int holdSilence = 0;                                        // audio thread: samples to stay muted after a switch
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> modeFade;
+
+private:
+    void processChunk (juce::AudioBuffer<float>&, float* scL, float* scR, bool forceBypass);
     void process (juce::AudioBuffer<float>&, bool forceBypass);
     void pushAnalyzer (AnalyzerFifo&, const float* L, const float* R, int n);
 

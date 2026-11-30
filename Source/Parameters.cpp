@@ -52,6 +52,19 @@ const StringArray& sourceNames()
     return t;
 }
 
+const StringArray& phaseModeNames()
+{
+    static const StringArray t { String::fromUTF8 ("Zéro latence"), String::fromUTF8 ("Naturelle"), String::fromUTF8 ("Linéaire") };
+    return t;
+}
+
+const StringArray& linearResNames()
+{
+    // FIR length 4096 / 8192 / 16384 -> latency 2048 / 4096 / 8192 samples
+    static const StringArray t { "Basse", "Moyenne", "Haute" };
+    return t;
+}
+
 const StringArray& typeNames()
 {
     static const StringArray t { String::fromUTF8 ("Cloche"), String::fromUTF8 ("Shelf grave"), String::fromUTF8 ("Coupe-bas"),
@@ -90,6 +103,9 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
     // Added in state version 4
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "autogain", 4 }, "Gain auto", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "invert", 4 }, "Phase inversee", false));
+    // Added in state version 5
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "phasemode", 5 }, "Mode de phase", phaseModeNames(), 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "linres", 5 }, "Resolution phase lineaire", linearResNames(), 1));
 
     for (int b = 0; b < kNumBands; ++b)
     {

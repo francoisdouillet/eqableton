@@ -114,6 +114,62 @@ inline Cascade design (int type, double freq, double gainDb, double Q, int slope
     return c;
 }
 
+// Q of the k-th second-order section (1-based) of a Butterworth cut of the given order;
+// the highest-Q section is multiplied by `resonance` (= band Q / 0.707).
+inline double butterworthSectionQ (int order, int k, double resonance)
+{
+    constexpr double pi = 3.14159265358979323846;
+    const bool even = order % 2 == 0;
+    const int pairs = order / 2;
+    double qk = even ? 1.0 / (2.0 * std::sin (pi * (2 * k - 1) / (2.0 * order)))
+                     : 1.0 / (2.0 * std::cos (k * pi / order));
+    if ((even && k == 1) || (! even && k == pairs)) qk *= resonance;
+    return qk;
+}
+
+// Response of the ANALOG prototype of a band at frequency f (s = j f / f0), the filter the
+// digital design imitates. Used by the Natural / Linear phase modes, which reproduce it
+// with FIR filters (no "cramping" of the curve near Nyquist).
+inline std::complex<double> analogResponse (int type, double f0, double gainDb, double Q, int slopeIdx, double f)
+{
+    using C = std::complex<double>;
+    Q = std::clamp (Q, 0.01, 100.0);
+    const C s (0.0, f / std::max (1e-6, f0));
+    const double A = std::pow (10.0, gainDb / 40.0), sq = std::sqrt (A);
+    const C one (1.0, 0.0);
+    switch (type)
+    {
+        case Bell:      return (s * s + s * (A / Q) + one) / (s * s + s / (A * Q) + one);
+        case LowShelf:  return A * (s * s + s * (sq / Q) + A) / (A * s * s + s * (sq / Q) + one);
+        case HighShelf: return A * (A * s * s + s * (sq / Q) + one) / (s * s + s * (sq / Q) + A);
+        case TiltShelf: return (A * (A * s * s + s * (sq / Q) + one) / (s * s + s * (sq / Q) + A)) / A;
+        case Notch:     return (s * s + one) / (s * s + s / Q + one);
+        case BandPass:  return (s / Q) / (s * s + s / Q + one);
+        case AllPass:   return (s * s - s / Q + one) / (s * s + s / Q + one);
+        case LowCut:
+        case HighCut:
+        {
+            const bool hp = type == LowCut;
+            const int order = slopeDb[std::clamp (slopeIdx, 0, numSlopes - 1)] / 6;
+            const double resonance = Q / 0.7071067811865476;
+            C h = one;
+            if (order % 2 == 1) h *= hp ? s / (s + one) : one / (s + one);
+            for (int k = 1; k <= order / 2; ++k)
+            {
+                const double qk = butterworthSectionQ (order, k, resonance);
+                h *= (hp ? s * s : one) / (s * s + s / qk + one);
+            }
+            return h;
+        }
+        default: return one;
+    }
+}
+
+inline double analogMagnitudeDb (int type, double f0, double gainDb, double Q, int slopeIdx, double f)
+{
+    return 20.0 * std::log10 (std::max (std::abs (analogResponse (type, f0, gainDb, Q, slopeIdx, f)), 1e-12));
+}
+
 inline double magnitudeDb (const Cascade& c, double freq, double sr)
 {
     constexpr double pi = 3.14159265358979323846;

@@ -84,11 +84,26 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     autoGainBtn.setButtonText ("Gain auto");
     autoGainBtn.setTooltip (u8 ("Compense automatiquement le changement de volume dû à l'égalisation, "
                                 "pour comparer à volume égal"));
-    invertBtn.setButtonText (u8 ("Phase Ø"));
-    invertBtn.setTooltip (u8 ("Inverser la polarité du signal de sortie"));
+    invertBtn.setButtonText (u8 ("Ø"));
+    invertBtn.setTooltip (u8 ("Inverser la polarité (phase) du signal de sortie"));
     for (auto* b : { &autoGainBtn, &invertBtn }) addAndMakeVisible (*b);
     autoGainAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "autogain", autoGainBtn);
     invertAtt   = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "invert", invertBtn);
+
+    // ---- phase mode ----
+    phaseBox.addItemList (params::phaseModeNames(), 1);
+    phaseBox.setTooltip (u8 ("Zéro latence : filtres classiques, aucun retard.\n"
+                             "Naturelle : réponse d'un égaliseur analogique (amplitude et phase), sans retard, plus de CPU.\n"
+                             "Linéaire : aucune rotation de phase ; ajoute un retard (compensé par Ableton). "
+                             "Les parties dynamiques et les bandes passe-tout restent en filtres classiques."));
+    resBox.addItemList (params::linearResNames(), 1);
+    resBox.setTooltip (u8 ("Résolution de la phase linéaire : plus elle est haute, plus les graves sont précis, "
+                           "mais plus le retard est long. Basse : ~43 ms, Moyenne : ~85 ms, Haute : ~170 ms (à 48 kHz)."));
+    latencyLabel.setFont (Font (FontOptions (11.0f)));
+    latencyLabel.setJustificationType (Justification::centredRight);
+    for (Component* c : std::initializer_list<Component*> { &phaseBox, &resBox, &latencyLabel }) addAndMakeVisible (*c);
+    phaseAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "phasemode", phaseBox);
+    resAtt   = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "linres", resBox);
 
     // ---- workflow: presets, undo / redo, A/B ----
     presetBtn.setTooltip (u8 ("Presets d'usine et presets personnels : charger, enregistrer, renommer, supprimer"));
@@ -136,6 +151,14 @@ void PrismEQEditor::timerCallback()
         copyAbBtn.setButtonText (ab == "A" ? u8 ("A→B") : u8 ("B→A"));
     }
     refreshPresetButton();
+
+    // phase mode: resolution only matters in linear mode; show the actual latency
+    const bool linear = (int) proc.apvts.getRawParameterValue ("phasemode")->load() == 2;
+    if (resBox.isVisible() != linear) { resBox.setVisible (linear); resized(); }
+    const int lat = proc.getActiveLatency();
+    const String latText = lat > 0 ? u8 ("Latence ") + String (roundToInt (lat * 1000.0 / proc.currentSampleRate.load())) + " ms"
+                                   : u8 ("Latence 0");
+    if (latencyLabel.getText() != latText) latencyLabel.setText (latText, dontSendNotification);
 }
 
 bool PrismEQEditor::keyPressed (const KeyPress& k)
@@ -298,15 +321,24 @@ void PrismEQEditor::resized()
     top.removeFromRight (6);
     enlargeBtn.setBounds (top.removeFromRight (80));
 
-    auto bottom = r.removeFromBottom (150).reduced (10, 8);
+    auto bottom = r.removeFromBottom (176).reduced (10, 8);
     auto globals = bottom.removeFromRight (240);
     bottom.removeFromRight (8);
     panel.setBounds (bottom);
 
     globals = globals.reduced (6, 4);
+    auto phaseRow = globals.removeFromTop (22);
+    if (resBox.isVisible())
+    {
+        phaseBox.setBounds (phaseRow.removeFromLeft (phaseRow.getWidth() / 2 - 2));
+        resBox.setBounds (phaseRow.withTrimmedLeft (4));
+    }
+    else phaseBox.setBounds (phaseRow);
+    globals.removeFromTop (4);
     auto toggles = globals.removeFromBottom (22);
-    autoGainBtn.setBounds (toggles.removeFromLeft (toggles.getWidth() / 2));
-    invertBtn.setBounds (toggles);
+    autoGainBtn.setBounds (toggles.removeFromLeft (96));
+    invertBtn.setBounds (toggles.removeFromLeft (46));
+    latencyLabel.setBounds (toggles);
     globals.removeFromBottom (2);
     const int kw = globals.getWidth() / 3;
     for (auto [s, l] : { std::pair<Slider*, Label*> (&inSlider, &inLabel), std::pair<Slider*, Label*> (&scaleSlider, &scaleLabel),

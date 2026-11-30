@@ -37,17 +37,19 @@ juce_add_plugin(PrismEQ
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Fx EQ)
 
-target_sources(PrismEQ PRIVATE
+set(PRISMEQ_SOURCES
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/Parameters.cpp
     Source/PresetManager.cpp
     Source/dsp/EQBand.cpp
+    Source/dsp/PhaseFIR.cpp
     Source/gui/PrismLookAndFeel.cpp
     Source/dsp/SpectrumAnalyzer.cpp
     Source/gui/EQDisplay.cpp
     Source/gui/BandPanel.cpp
     Source/gui/LevelMeter.cpp)
+target_sources(PrismEQ PRIVATE ${PRISMEQ_SOURCES})
 
 target_compile_definitions(PrismEQ PUBLIC
     JUCE_WEB_BROWSER=0
@@ -72,7 +74,7 @@ target_link_libraries(PrismEQ
 option(PRISMEQ_BUILD_TESTS "Build the PrismEQTests acceptance test host" ON)
 if (PRISMEQ_BUILD_TESTS)
     juce_add_console_app(PrismEQTests PRODUCT_NAME "PrismEQTests")
-    target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp Source/dsp/SpectrumAnalyzer.cpp Source/PresetManager.cpp)
+    target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp Source/dsp/SpectrumAnalyzer.cpp Source/PresetManager.cpp Source/dsp/PhaseFIR.cpp)
     target_compile_definitions(PrismEQTests PRIVATE
         JUCE_PLUGINHOST_VST3=1
         JUCE_MODAL_LOOPS_PERMITTED=1
@@ -89,4 +91,23 @@ if (PRISMEQ_BUILD_TESTS)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
     add_dependencies(PrismEQTests PrismEQ_VST3)
+
+    # Developer tool: renders the plugin window to a PNG entirely off-screen (no window
+    # is ever shown, so it never steals focus). Usage: PrismEQSnapshot out.png [phaseMode]
+    juce_add_console_app(PrismEQSnapshot PRODUCT_NAME "PrismEQSnapshot")
+    target_sources(PrismEQSnapshot PRIVATE Tests/Snapshot.cpp ${PRISMEQ_SOURCES})
+    target_compile_definitions(PrismEQSnapshot PRIVATE
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JucePlugin_Name="PrismEQ")
+    if (MSVC)
+        target_compile_options(PrismEQSnapshot PRIVATE /utf-8)
+    endif()
+    target_link_libraries(PrismEQSnapshot
+        PRIVATE
+            juce::juce_audio_utils
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags)
 endif()
