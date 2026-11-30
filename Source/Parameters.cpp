@@ -30,7 +30,27 @@ float numberFromText (const String& text) { return text.trim().replaceCharacter 
 String dbText (float v, int)  { return (v > 0.0f ? "+" : "") + String (v, 1) + " dB"; }
 String qText (float v, int)   { return String (v, v < 10.0f ? 2 : 1); }
 String pctText (float v, int) { return String (roundToInt (v)) + " %"; }
+String msText (float v, int)  { return v < 10.0f ? String (v, 1) + " ms" : v < 1000.0f ? String (roundToInt (v)) + " ms" : String (v / 1000.0f, 2) + " s"; }
+// Accepts "20", "20 ms", "1.5 s"
+float msFromText (const String& text)
+{
+    const auto t = text.trim().toLowerCase().replaceCharacter (',', '.');
+    const float v = t.getFloatValue();
+    return (t.endsWithChar ('s') && ! t.endsWith ("ms")) ? v * 1000.0f : v;
+}
 } // namespace
+
+const StringArray& detectNames()
+{
+    static const StringArray t { String::fromUTF8 ("Crête"), "RMS" };
+    return t;
+}
+
+const StringArray& sourceNames()
+{
+    static const StringArray t { "Piste", "Sidechain" };
+    return t;
+}
 
 const StringArray& typeNames()
 {
@@ -89,6 +109,14 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
         g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "thr"), 1 }, n + "Seuil", NormalisableRange<float> (-80.0f, 0.0f, 0.1f), -30.0f,
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
+        // Added in state version 3 (dynamic EQ)
+        g->addChild (std::make_unique<AudioParameterBool> (ParameterID { bandId (b, "dynon"), 3 }, n + "Dynamique", false));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "atk"), 3 }, n + "Attaque", logRange (0.1f, 500.0f), 5.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (msText).withValueFromStringFunction (msFromText)));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "rel"), 3 }, n + "Relachement", logRange (5.0f, 5000.0f), 80.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (msText).withValueFromStringFunction (msFromText)));
+        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "det"), 3 }, n + "Detection", detectNames(), 0));
+        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "src"), 3 }, n + "Source", sourceNames(), 0));
         layout.add (std::move (g));
     }
     return layout;
@@ -106,5 +134,10 @@ void BandParams::attach (AudioProcessorValueTreeState& s, int band)
     stereo = s.getRawParameterValue (bandId (band, "stereo"));
     dyn    = s.getRawParameterValue (bandId (band, "dyn"));
     thr    = s.getRawParameterValue (bandId (band, "thr"));
+    dynOn  = s.getRawParameterValue (bandId (band, "dynon"));
+    atk    = s.getRawParameterValue (bandId (band, "atk"));
+    rel    = s.getRawParameterValue (bandId (band, "rel"));
+    det    = s.getRawParameterValue (bandId (band, "det"));
+    src    = s.getRawParameterValue (bandId (band, "src"));
 }
 } // namespace params

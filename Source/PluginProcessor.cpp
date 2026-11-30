@@ -5,7 +5,9 @@ using namespace juce;
 
 PrismEQProcessor::PrismEQProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
-                                       .withOutput ("Output", AudioChannelSet::stereo(), true)),
+                                       .withOutput ("Output", AudioChannelSet::stereo(), true)
+                                       // optional external trigger for dynamic bands (off until the host routes a track to it)
+                                       .withInput ("Sidechain", AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "PARAMS", params::createLayout())
 {
     for (int b = 0; b < kNumBands; ++b)
@@ -27,7 +29,15 @@ bool PrismEQProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
     const auto out = layouts.getMainOutputChannelSet();
     if (out != AudioChannelSet::mono() && out != AudioChannelSet::stereo())
         return false;
-    return out == layouts.getMainInputChannelSet();
+    if (out != layouts.getMainInputChannelSet())
+        return false;
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto sc = layouts.getChannelSet (true, 1);
+        if (! sc.isDisabled() && sc != AudioChannelSet::mono() && sc != AudioChannelSet::stereo())
+            return false;
+    }
+    return true;
 }
 
 void PrismEQProcessor::prepareToPlay (double sampleRate, int)
@@ -67,18 +77,37 @@ void PrismEQProcessor::process (AudioBuffer<float>& buffer, bool forceBypass)
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, n);
 
-    const int nch = jmin (2, buffer.getNumChannels());
+    // main bus channels only (the sidechain channels follow them in the buffer)
+    const int nch = jmin (2, getMainBusNumOutputChannels(), buffer.getNumChannels());
     if (nch == 0 || n == 0) return;
+
+    // External sidechain (only when the host has enabled the bus)
+    float* scPtr[2] = { nullptr, nullptr };
+    if (getBusCount (true) > 1 && getBus (true, 1)->isEnabled())
+    {
+        auto sc = getBusBuffer (buffer, true, 1);
+        if (sc.getNumChannels() > 0)
+        {
+            scPtr[0] = sc.getWritePointer (0);
+            scPtr[1] = sc.getNumChannels() > 1 ? sc.getWritePointer (1) : scPtr[0];
+            for (int ch = 0; ch < jmin (2, sc.getNumChannels()); ++ch)   // same NaN protection as the main input
+                for (int i = 0; i < n; ++i)
+                    if (! std::isfinite (scPtr[ch][i])) scPtr[ch][i] = 0.0f;
+        }
+    }
+    sidechainConnected.store (scPtr[0] != nullptr, std::memory_order_relaxed);
 
     // Split large host blocks so the preallocated dry buffer is always big enough
     for (int start = 0; start < n; start += kMaxChunk)
     {
-        AudioBuffer<float> view (buffer.getArrayOfWritePointers(), nch, start, jmin (kMaxChunk, n - start));
-        processChunk (view, forceBypass);
+        const int len = jmin (kMaxChunk, n - start);
+        AudioBuffer<float> view (buffer.getArrayOfWritePointers(), nch, start, len);
+        processChunk (view, scPtr[0] != nullptr ? scPtr[0] + start : nullptr,
+                            scPtr[1] != nullptr ? scPtr[1] + start : nullptr, forceBypass);
     }
 }
 
-void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, bool forceBypass)
+void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, const float* scL, const float* scR, bool forceBypass)
 {
     const int n = buffer.getNumSamples();
     const int nch = buffer.getNumChannels();
@@ -123,9 +152,15 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, bool forceBypas
             s.freq   = p.freq->load();
             s.gainDb = p.gain->load() * scale;
             s.q      = p.q->load();
+            s.dynOn          = p.dynOn->load() > 0.5f;
             s.dynRangeDb     = p.dyn->load() * scale;
             s.dynThresholdDb = p.thr->load();
-            bands[(size_t) b].process (s, L + start, R != nullptr ? R + start : nullptr, len, smoothA);
+            s.attackMs       = p.atk->load();
+            s.releaseMs      = p.rel->load();
+            s.rms            = p.det->load() > 0.5f;
+            s.external       = p.src->load() > 0.5f;
+            bands[(size_t) b].process (s, L + start, R != nullptr ? R + start : nullptr, len, smoothA,
+                                       scL != nullptr ? scL + start : nullptr, scR != nullptr ? scR + start : nullptr);
         }
     }
     for (int b = 0; b < kNumBands; ++b)
@@ -188,6 +223,21 @@ void PrismEQProcessor::getStateInformation (MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("stateVersion", kStateVersion, nullptr);
+
+    // Write every parameter value explicitly. JUCE omits values that were never changed,
+    // which would make old projects silently follow a default changed in a later version.
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
+        {
+            auto child = state.getChildWithProperty ("id", rp->paramID);
+            if (! child.isValid())
+            {
+                child = ValueTree ("PARAM");
+                child.setProperty ("id", rp->paramID, nullptr);
+                state.appendChild (child, nullptr);
+            }
+            child.setProperty ("value", rp->convertFrom0to1 (rp->getValue()), nullptr);
+        }
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -200,7 +250,6 @@ void PrismEQProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     const auto tree = ValueTree::fromXml (*xml);
     const int version = tree.getProperty ("stateVersion", 1);   // 1.0.0 saved no version
-    ignoreUnused (version);  // no format conversion needed yet (v1 -> v2 only adds parameters)
 
     apvts.replaceState (tree);
 
@@ -210,6 +259,20 @@ void PrismEQProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
             if (! tree.getChildWithProperty ("id", rp->paramID).isValid())
                 rp->setValueNotifyingHost (rp->getDefaultValue());
+
+    // v1/v2 -> v3: a band was dynamic whenever its range was non-zero. v3 has an explicit
+    // "Dynamique" switch, so turn it on for those bands to keep old projects sounding the same.
+    if (version < 3)
+    {
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            const auto child = tree.getChildWithProperty ("id", params::bandId (b, "dyn"));
+            const float range = child.isValid() ? (float) child.getProperty ("value", 0.0f) : 0.0f;
+            if (std::abs (range) > 0.05f)
+                if (auto* p = apvts.getParameter (params::bandId (b, "dynon")))
+                    p->setValueNotifyingHost (1.0f);
+        }
+    }
 }
 
 AudioProcessorEditor* PrismEQProcessor::createEditor() { return new PrismEQEditor (*this); }

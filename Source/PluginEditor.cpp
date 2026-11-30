@@ -52,7 +52,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
             sizeBeforeEnlarge = getLocalBounds();
             const auto* d = Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
             const auto area = d != nullptr ? d->userArea : Rectangle<int> (0, 0, 1600, 900);
-            setSize (jlimit (820, 2400, area.getWidth() - 40), jlimit (520, 1500, area.getHeight() - 90));
+            setSize (jlimit (1000, 2400, area.getWidth() - 40), jlimit (560, 1500, area.getHeight() - 90));
             enlargeBtn.setButtonText (u8 ("Réduire"));
         }
         else
@@ -82,8 +82,9 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     rangeAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "range", rangeBox);
 
     setResizable (true, true);
-    setResizeLimits (820, 520, 2400, 1500);
-    setSize (1080, 660);
+    setResizeLimits (1000, 560, 2400, 1500);
+    setSize (1240, 700);
+    devSnapshot = std::make_unique<DevSnapshot> (*this, p, [this] { display.selectOnly (2); });
     startTimerHz (10);
 }
 
@@ -135,7 +136,7 @@ void PrismEQEditor::resized()
     enlargeBtn.setBounds (top.removeFromRight (80));
 
     auto bottom = r.removeFromBottom (150).reduced (10, 8);
-    auto globals = bottom.removeFromRight (290);
+    auto globals = bottom.removeFromRight (240);
     bottom.removeFromRight (8);
     panel.setBounds (bottom);
 
@@ -147,6 +148,8 @@ void PrismEQEditor::resized()
         auto col = globals.removeFromLeft (kw);
         l->setBounds (col.removeFromTop (16));
         s->setBounds (col);
+        // (re)create the value box now that the look-and-feel is in place, sized to the column
+        s->setTextBoxStyle (Slider::TextBoxBelow, false, kw - 4, 18);
     }
 
     r = r.reduced (10, 0);

@@ -15,7 +15,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 4 | Interface | P0 | ✅ 👂 | 108/108 tests ; gestes et rendu à valider à l'écran dans Ableton |
 | 5 | Analyseur | P0 | ✅ 👂 | 121/121 tests ; rendu et Spectrum Grab à valider à l'écran |
 | 6 | Stéréo (Stereo, L/R, M/S) | P1 | ✅ | Mesuré par le banc de test |
-| 7 | EQ dynamique | P1 | 🟡 | Attack/Release fixes, détection peak seule |
+| 7 | EQ dynamique | P1 | ✅ 👂 | 137/137 tests ; écoute et branchement sidechain dans Ableton à valider |
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ❌ | Seule la sauvegarde de l'état dans le projet existe |
 | 9 | Natural Phase / Linear Phase | P2 | ❌ | Non affichés dans l'interface (conforme) |
 | 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | ❌ | |
@@ -95,15 +95,23 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ❌ Spectre externe (sidechain) et détection de collisions entre pistes : étapes 7 et 11
 
 ### EQ dynamique (étape 7)
-- ✅ Sous le seuil : 0,00 dB ; au-dessus : −12,00 dB (plage −12) — test d'acceptation du cahier des charges
-- 🧪 Mode augmentation (plage positive), indicateur visuel
-- ❌ Attack / Release réglables (fixes 5 / 80 ms), choix RMS / peak, sidechain externe
+- ✅ Interrupteur « Dynamique » par bande (Cloche, shelves, tilt) ; off = aucune action même au-dessus du seuil
+- ✅ Seuil / plage : sous le seuil 0,00 dB ; 2 dB au-dessus → −1,97 dB (progressif) ; au-dessus → −12,00 dB (plage) — test d'acceptation
+- ✅ Plage positive = augmentation (+6,00 dB mesuré)
+- ✅ Attaque réglable 0,1 ms – 500 ms (1 ms → −6 dB en 2 ms ; 100 ms → 34 ms, théorie 32 ms)
+- ✅ Relâchement réglable 5 ms – 5 s (20 ms → 40 ms ; 500 ms → 812 ms, théorie 800 ms)
+- ✅ Détection Crête / RMS (sinus crête −18 dBFS : crête −1,97 dB, RMS 0 dB car 3 dB plus bas)
+- ✅ Sidechain externe : entrée auxiliaire stéréo ; source « Sidechain » → la piste calme est réduite de 12 dB par le sidechain fort ; source « Piste » l'ignore ; sans sidechain branché : bande statique + avertissement dans le panneau
+- ✅ Détecteur filtré sur la bande (« side-chain filtering » automatique)
+- 👂 Zone de plage dynamique dessinée sur la courbe (pointillés = position extrême) + barre de correction en cours sur le point
+- ✅ Projets v2 : une bande dynamique (plage ≠ 0) garde la dynamique active (interrupteur activé automatiquement)
+- ❌ Réglage manuel du filtre de détection (fréquence / largeur indépendantes) — non prévu pour l'instant
 
 ## Bugs connus
 Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
 ## À noter
-- Paramètres : 6 globaux + 24 × 10 par bande = 246. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Paramètres : 6 globaux + 24 × 15 par bande = 366 ; état version 3. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
 - Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
 
 ## Commandes
@@ -115,3 +123,8 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 - 30/11/2026 — Audit validé ; étape 2 bis (banc de test) ; étape 3 (modules, 4 bugs corrigés, All Pass, entrée, bypass, état versionné) — 91/91 tests (Windows + Mac).
 - 30/11/2026 — Étape 4 : gestes conformes, sélection multiple, solo, vumètre, clavier/aimantation, zoom horizontal, agrandir — 108/108 tests (Windows + Mac).
 - 30/11/2026 — Étape 5 : analyseur réglable (FFT, vitesse, lissage, inclinaison, échelle, plancher), gel, pics, Spectrum Grab — 121/121 tests.
+- 30/11/2026 — Étape 7 : EQ dynamique complet (on/off, attaque, relâchement, crête/RMS, sidechain externe), état v3 complet et migration — 137/137 tests.
+  Corrigés en route : détecteur crête lisant 1 dB trop bas, « RMS » qui suivait les crêtes ; état sauvegardé incomplet (valeurs par défaut non écrites).
+
+## Outils de développement
+- `PRISMEQ_SNAPSHOT=<fichier.png>` + version Standalone : crée 4 bandes de démonstration (si le plugin est vide), enregistre une capture de la fenêtre et quitte. Sert à vérifier la mise en page sans DAW.

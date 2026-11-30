@@ -6,6 +6,7 @@
 #include "gui/EQDisplay.h"
 #include "gui/BandPanel.h"
 #include "gui/LevelMeter.h"
+#include "gui/DevSnapshot.h"
 
 class PrismEQEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -35,6 +36,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> inAtt, outAtt, scaleAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> anaAtt, rangeAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt;
+    std::unique_ptr<DevSnapshot> devSnapshot;   // developer tool, inactive unless PRISMEQ_SNAPSHOT is set
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PrismEQEditor)
 };

@@ -12,6 +12,7 @@
 #include "../Source/dsp/BandSolo.h"
 #include "../Source/dsp/SpectrumAnalyzer.h"
 #include "../Source/gui/DisplayMath.h"
+#include "../Source/Parameters.h"
 
 using namespace juce;
 
@@ -85,6 +86,8 @@ struct Rig
         if (what == "Gain" || what == "Plage dynamique") return (v + 30.0f) / 60.0f;
         if (what == "Seuil")           return (v + 80.0f) / 80.0f;
         if (what == "Entree")          return (v + 24.0f) / 48.0f;
+        if (what == "Attaque")         return std::log (v / 0.1f) / std::log (5000.0f);
+        if (what == "Relachement")     return std::log (v / 5.0f) / std::log (1000.0f);
         if (what == "Type")            return v / (float) (eq::NumTypes - 1);
         if (what == "Pente")           return v / 7.0f;
         if (what == "Stereo")          return v / 4.0f;
@@ -216,7 +219,7 @@ void testLoad()
     check ("Nom du plugin = PrismEQ", r.p->getName() == "PrismEQ", r.p->getName());
     // 6 global + 24 x 10 band parameters; our own "Bypass" is the host bypass (no extra wrapper parameter)
     const auto& ps = r.p->getParameters();
-    check ("246 parametres exposes a l'hote", ps.size() == 246, String (ps.size()));
+    check ("366 parametres exposes a l'hote (6 globaux + 24 x 15)", ps.size() == 366, String (ps.size()));
     auto* bypass = r.p->getBypassParameter();
     check ("Le bypass de l'hote est le parametre Bypass de PrismEQ", bypass != nullptr && bypass->getName (64) == "Bypass",
            bypass != nullptr ? bypass->getName (64) : String ("aucun"));
@@ -441,7 +444,7 @@ void testState()
         MemoryBlock inner;
         if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
         auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
-        check ("L'etat sauvegarde porte un numero de version (2)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 2,
+        check ("L'etat sauvegarde porte un numero de version (3)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 3,
                xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
 
         // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
@@ -485,7 +488,7 @@ void testState()
         {
             if (mismatches++ == 0) first = params[i]->getName (64) + " " + String (values[(size_t) i]) + " -> " + String (params[i]->getValue());
         }
-    check ("Les 246 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
+    check ("Les 366 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
 }
 
 void testTextEntry()
@@ -669,21 +672,163 @@ void testGlobal()
     }
 }
 
+// Dynamic Bell at 1 kHz, gain 0, threshold -20 dB, given range / attack / release / detection
+void setupDynamic (Rig& r, float range = -12.0f, float atk = 5.0f, float rel = 80.0f, bool rms = false, bool external = false, bool on = true)
+{
+    r.band (0, eq::Bell, 1000, 0, 1);
+    r.set (0, "Plage dynamique", range);
+    r.set (0, "Seuil", -20.0f);
+    r.set (0, "Attaque", atk);
+    r.set (0, "Relachement", rel);
+    r.set (0, "Detection", rms ? 1.0f : 0.0f);
+    r.set (0, "Source", external ? 1.0f : 0.0f);
+    r.set (0, "Dynamique", on ? 1.0f : 0.0f);
+}
+
+// 1 kHz sine whose level jumps from dbBefore to dbAfter at 0.5 s. Returns the time (ms after
+// the jump) at which the band's correction (output/input, 2 ms windows) first satisfies `reached`.
+template <typename Pred>
+double stepResponseMs (Rig& r, float dbBefore, float dbAfter, double seconds, Pred&& reached, double skipMs = 0.0)
+{
+    const int n = (int) (r.sr * seconds), stepAt = (int) (r.sr * 0.5);
+    AudioBuffer<float> io (2, n), ref (2, n);
+    for (int i = 0; i < n; ++i)
+    {
+        const float a = Decibels::decibelsToGain (i < stepAt ? dbBefore : dbAfter);
+        const float v = a * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / r.sr);
+        for (int c = 0; c < 2; ++c) { io.setSample (c, i, v); ref.setSample (c, i, v); }
+    }
+    r.run (io);
+    const int win = (int) (r.sr * 0.002);
+    for (int s = stepAt + (int) (r.sr * skipMs / 1000.0); s + win <= n; s += win)
+    {
+        const double g = 20.0 * std::log10 (io.getRMSLevel (0, s, win) / jmax (1e-12f, ref.getRMSLevel (0, s, win)));
+        if (reached (g)) return (s + win - stepAt) * 1000.0 / r.sr;
+    }
+    return 1e9;
+}
+
 void testDynamic()
 {
-    section ("EQ dynamique (seuil -20 dB, plage -12 dB, sinus 1 kHz)");
-    auto measure = [] (float ampDb)
+    section ("EQ dynamique (Cloche 1 kHz, seuil -20 dB)");
+    auto steady = [] (float ampDb, float range = -12.0f, bool rms = false, bool on = true)
     {
         Rig r (48000, 512);
-        r.band (0, eq::Bell, 1000, 0, 1);
-        r.set (0, "Plage dynamique", -12.0f);
-        r.set (0, "Seuil", -20.0f);
+        setupDynamic (r, range, 5.0f, 80.0f, rms, false, on);
         const float a = Decibels::decibelsToGain (ampDb);
         return r.sineGain (1000, a, a, 1.0)[0];
     };
-    const double low = measure (-40.0f), high = measure (-3.0f);
+    const double low = steady (-40.0f), high = steady (-3.0f), mid = steady (-18.0f);
     check ("Sous le seuil (-40 dBFS) : correction ~0 dB", std::abs (low) < 0.3, db (low));
-    check ("Au-dessus du seuil (-3 dBFS) : correction ~-12 dB", std::abs (high + 12.0) < 1.0, db (high));
+    check ("Au-dessus (-3 dBFS) : correction = plage (-12 dB)", std::abs (high + 12.0) < 1.0, db (high));
+    check ("2 dB au-dessus du seuil : correction progressive ~-2 dB", std::abs (mid + 2.0) < 0.6, db (mid));
+    const double up = steady (-3.0f, 6.0f);
+    check ("Plage positive (+6 dB) : augmentation au-dessus du seuil", std::abs (up - 6.0) < 0.6, db (up));
+    const double off = steady (-3.0f, -12.0f, false, false);
+    check ("Interrupteur Dynamique off : aucune action meme au-dessus du seuil", std::abs (off) < 0.05, db (off));
+
+    // Peak vs RMS: a sine's RMS is 3 dB below its peak
+    const double pk = steady (-18.0f, -12.0f, false), rm = steady (-18.0f, -12.0f, true);
+    check ("Detection crete : sinus crete -18 dBFS depasse le seuil de 2 dB", std::abs (pk + 2.0) < 0.6, db (pk));
+    check ("Detection RMS : meme sinus (RMS -21 dB) sous le seuil", std::abs (rm) < 0.3, db (rm));
+
+    // Attack: level jumps -40 -> -3 dBFS; time until the correction reaches -6 dB
+    auto attackTime = [] (float atk)
+    {
+        Rig r (48000, 64);
+        setupDynamic (r, -12.0f, atk, 80.0f);
+        return stepResponseMs (r, -40.0f, -3.0f, 1.0, [] (double g) { return g <= -6.0; });
+    };
+    const double a1 = attackTime (1.0f), a100 = attackTime (100.0f);
+    check ("Attaque 1 ms : correction -6 dB atteinte en < 8 ms", a1 < 8.0, String (a1, 1) + " ms");
+    check ("Attaque 100 ms : correction -6 dB atteinte plus lentement (> 20 ms)", a100 > 20.0 && a100 < 200.0, String (a100, 1) + " ms");
+
+    // Release: level drops -3 -> -24 dBFS (below threshold); time until the correction is back
+    // above -3 dB. The first 10 ms are skipped: the filter still rings with the loud signal there.
+    auto releaseTime = [] (float rel)
+    {
+        Rig r (48000, 64);
+        setupDynamic (r, -12.0f, 5.0f, rel);
+        return stepResponseMs (r, -3.0f, -24.0f, 2.5, [] (double g) { return g >= -3.0; }, 10.0);
+    };
+    const double r20 = releaseTime (20.0f), r500 = releaseTime (500.0f);
+    check ("Relachement 20 ms : retour en < 80 ms", r20 > 10.0 && r20 < 80.0, String (r20, 1) + " ms");
+    check ("Relachement 500 ms : retour nettement plus lent (> 400 ms)", r500 > 400.0 && r500 < 1800.0, String (r500, 1) + " ms");
+}
+
+void testSidechain()
+{
+    section ("EQ dynamique : declenchement par sidechain externe");
+    // Main input: quiet 1 kHz sine (below threshold). Sidechain: loud 1 kHz sine.
+    auto run = [] (bool external, bool connectSidechain)
+    {
+        Rig r (48000, 512);
+        auto l = r.p->getBusesLayout();
+        bool ok = true;
+        if (connectSidechain)
+        {
+            ok = l.inputBuses.size() > 1;
+            if (ok)
+            {
+                // like a DAW: buses can only change while the plugin is inactive
+                r.p->releaseResources();
+                l.inputBuses.getReference (1) = AudioChannelSet::stereo();
+                ok = r.p->setBusesLayout (l);
+                r.p->prepareToPlay (r.sr, r.bs);
+            }
+        }
+        setupDynamic (r, -12.0f, 5.0f, 80.0f, false, external);
+        const int chans = jmax (r.p->getTotalNumInputChannels(), r.p->getTotalNumOutputChannels());
+        const int n = 48000;
+        AudioBuffer<float> io (chans, n);
+        const float quiet = Decibels::decibelsToGain (-40.0f), loud = Decibels::decibelsToGain (-3.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const float s = (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / 48000.0);
+            for (int c = 0; c < chans; ++c) io.setSample (c, i, (c < 2 ? quiet : loud) * s);
+        }
+        r.run (io);
+        const double g = 20.0 * std::log10 (io.getRMSLevel (0, n / 2, n / 2) / (quiet / std::sqrt (2.0)));
+        return std::make_pair (ok && (! connectSidechain || chans >= 4), g);
+    };
+    const auto ext = run (true, true), own = run (true, false), internal = run (false, true);
+    check ("Entree sidechain stereo acceptee par le plugin", ext.first);
+    check ("Source Sidechain : la piste calme est reduite de 12 dB par le sidechain fort", std::abs (ext.second + 12.0) < 1.0, db (ext.second));
+    check ("Source Piste : le sidechain est ignore (piste sous le seuil -> 0 dB)", std::abs (internal.second) < 0.3, db (internal.second));
+    check ("Source Sidechain sans sidechain branche : bande statique, pas de crash", std::abs (own.second) < 0.3, db (own.second));
+}
+
+void testDynamicMigration()
+{
+    section ("Compatibilite : projet v2 (avant l'interrupteur Dynamique)");
+    MemoryBlock state;
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 0, 1);  r.set (0, "Plage dynamique", -7.0f);   // was dynamic in v2
+        r.band (1, eq::Bell, 3000, 4, 1);                                       // static band
+        r.settle();
+        r.p->getStateInformation (state);
+    }
+    // turn it into a v2 state: no version 3 parameters, stateVersion = 2
+    auto outer = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    auto* comp = outer->getChildByName ("IComponent");
+    MemoryBlock inner; inner.fromBase64Encoding (comp->getAllSubText());
+    auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
+    xml->setAttribute ("stateVersion", 2);
+    for (int b = 0; b < kNumBands; ++b)
+        for (auto* id : { "dynon", "atk", "rel", "det", "src" })
+            if (auto* e = xml->getChildByAttribute ("id", params::bandId (b, id))) xml->removeChildElement (e, true);
+    MemoryBlock v2Inner; AudioProcessor::copyXmlToBinary (*xml, v2Inner);
+    comp->deleteAllTextElements(); comp->addTextElement (v2Inner.toBase64Encoding());
+    MemoryBlock v2; AudioProcessor::copyXmlToBinary (*outer, v2);
+
+    Rig r (48000, 512);
+    r.p->setStateInformation (v2.getData(), (int) v2.getSize());
+    r.settle();
+    const double on0 = stateValue (*r.p, "b0_dynon"), on1 = stateValue (*r.p, "b1_dynon"), atk0 = stateValue (*r.p, "b0_atk");
+    check ("Bande dynamique d'un projet v2 : interrupteur Dynamique active automatiquement", on0 > 0.5, String (on0, 0));
+    check ("Bande statique d'un projet v2 : reste statique", on1 < 0.5, String (on1, 0));
+    check ("Attaque reprend la valeur d'avant (5 ms)", std::abs (atk0 - 5.0) < 1e-3, String (atk0, 2) + " ms");
 }
 
 // --- Solo: tested directly on the DSP module (solo is GUI state, not a host parameter) ---
@@ -970,6 +1115,8 @@ int main (int argc, char* argv[])
         testEditor();
         testAnalyzer();
         testDynamic();
+        testSidechain();
+        testDynamicMigration();
     }
     catch (const std::exception& e)
     {

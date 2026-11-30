@@ -49,7 +49,7 @@ void EQBand::prepare (double sampleRate)
     type = slope = -1;
 }
 
-void EQBand::process (const BandSettings& s, float* l, float* r, int len, double a)
+void EQBand::process (const BandSettings& s, float* l, float* r, int len, double a, const float* scL, const float* scR)
 {
     // ---- structural changes -> crossfade (only one at a time) ----
     if (! fading())
@@ -96,11 +96,26 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
 
         // ---- dynamic gain ----
         double dyn = 0.0;
-        if (hasGain (type) && std::abs (s.dynRangeDb) > 0.05)
+        if (s.dynOn && hasGain (type) && std::abs (s.dynRangeDb) > 0.05)
         {
+            detector.setTimes (s.attackMs, s.releaseMs);
+            detector.setRms (s.rms);
             detector.setFilter (design (BandPass, freq, 0.0, type == Bell ? q : 0.7, 0, sr).s[0]);
-            for (int i = 0; i < len; ++i)
-                detector.push (detectorInput (cur.mode, stereo, l[i], stereo ? r[i] : l[i]));
+            if (s.external)
+            {
+                // external trigger: same routing logic applied to the sidechain signal
+                for (int i = 0; i < len; ++i)
+                {
+                    const float sl = scL != nullptr ? scL[i] : 0.0f;
+                    const float sr2 = scR != nullptr ? scR[i] : sl;
+                    detector.push (detectorInput (cur.mode, true, sl, sr2));
+                }
+            }
+            else
+            {
+                for (int i = 0; i < len; ++i)
+                    detector.push (detectorInput (cur.mode, stereo, l[i], stereo ? r[i] : l[i]));
+            }
             dyn = detector.gainOffsetDb (s.dynRangeDb, s.dynThresholdDb);
         }
         else

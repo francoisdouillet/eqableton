@@ -32,12 +32,28 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     typeBox.addItemList (PrismEQProcessor::typeNames(), 1);
     slopeBox.addItemList (PrismEQProcessor::slopeNames(), 1);
     stereoBox.addItemList (PrismEQProcessor::stereoNames(), 1);
-    for (auto* c : { &typeBox, &slopeBox, &stereoBox }) addAndMakeVisible (*c);
+    detBox.addItemList (params::detectNames(), 1);
+    srcBox.addItemList (params::sourceNames(), 1);
+    detBox.setTooltip (u8 ("Crête : réagit aux pointes (transitoires). RMS : réagit à l'énergie moyenne (plus doux)."));
+    srcBox.setTooltip (u8 ("Piste : la bande réagit au son de cette piste. Sidechain : elle réagit à une autre piste "
+                           "(dans Ableton, choisissez-la dans la section Sidechain du plugin)."));
+    for (auto* c : { &typeBox, &slopeBox, &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
+
+    // Dynamic EQ switch
+    dynOnBtn.setButtonText ("Dynamique");
+    dynOnBtn.setTooltip (u8 ("Le gain de la bande varie selon le niveau : au-dessus du seuil, la correction "
+                             "progresse jusqu'à la plage (négative = réduction, positive = augmentation)."));
+    addAndMakeVisible (dynOnBtn);
+
+    scWarning.setFont (Font (FontOptions (11.0f)));
+    scWarning.setColour (Label::textColourId, Colour (0xffe0b341));
+    scWarning.setJustificationType (Justification::centredLeft);
+    addChildComponent (scWarning);
 
     auto setupKnob = [this] (Slider& s, Label& l, const String& name, double def)
     {
         s.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle (Slider::TextBoxBelow, false, 80, 18);
+        s.setTextBoxStyle (Slider::TextBoxBelow, false, 74, 18);
         s.setDoubleClickReturnValue (true, def);
         addAndMakeVisible (s);
         l.setText (name, dontSendNotification);
@@ -48,26 +64,30 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     setupKnob (freq, lFreq, u8 ("Fréquence"), 1000.0);
     setupKnob (gain, lGain, "Gain", 0.0);
     setupKnob (q, lQ, "Q", 1.0);
-    setupKnob (dyn, lDyn, "Dynamique", 0.0);
+    setupKnob (dyn, lDyn, "Plage", 0.0);
     setupKnob (thr, lThr, "Seuil", -30.0);
+    setupKnob (atk, lAtk, "Attaque", 5.0);
+    setupKnob (rel, lRel, u8 ("Relâchement"), 80.0);
 
     setBand (-1);
 }
 
 void BandPanel::setBand (int b)
 {
-    onAtt.reset(); typeAtt.reset(); slopeAtt.reset(); stereoAtt.reset();
-    freqAtt.reset(); gainAtt.reset(); qAtt.reset(); dynAtt.reset(); thrAtt.reset();
+    onAtt.reset(); dynOnAtt.reset(); typeAtt.reset(); slopeAtt.reset(); stereoAtt.reset(); detAtt.reset(); srcAtt.reset();
+    freqAtt.reset(); gainAtt.reset(); qAtt.reset(); dynAtt.reset(); thrAtt.reset(); atkAtt.reset(); relAtt.reset();
     band = b;
 
     const bool has = b >= 0;
-    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &typeBox, &slopeBox, &stereoBox, &freq, &gain, &q, &dyn, &thr })
+    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &dynOnBtn, &typeBox, &slopeBox, &stereoBox,
+                                                            &detBox, &srcBox, &freq, &gain, &q, &dyn, &thr, &atk, &rel })
         c->setEnabled (has);
 
     if (! has)
     {
         title.setText (u8 ("Aucune bande sélectionnée"), dontSendNotification);
         soloBtn.setToggleState (false, dontSendNotification);
+        scWarning.setVisible (false);
         resized();
         repaint();
         return;
@@ -75,21 +95,28 @@ void BandPanel::setBand (int b)
 
     setSelectionCount (selCount);
     auto& s = proc.apvts;
-    onAtt     = std::make_unique<BA> (s, PrismEQProcessor::pid (b, "on"), onBtn);
-    typeAtt   = std::make_unique<CA> (s, PrismEQProcessor::pid (b, "type"), typeBox);
-    slopeAtt  = std::make_unique<CA> (s, PrismEQProcessor::pid (b, "slope"), slopeBox);
-    stereoAtt = std::make_unique<CA> (s, PrismEQProcessor::pid (b, "stereo"), stereoBox);
-    freqAtt   = std::make_unique<SA> (s, PrismEQProcessor::pid (b, "freq"), freq);
-    gainAtt   = std::make_unique<SA> (s, PrismEQProcessor::pid (b, "gain"), gain);
-    qAtt      = std::make_unique<SA> (s, PrismEQProcessor::pid (b, "q"), q);
-    dynAtt    = std::make_unique<SA> (s, PrismEQProcessor::pid (b, "dyn"), dyn);
-    thrAtt    = std::make_unique<SA> (s, PrismEQProcessor::pid (b, "thr"), thr);
+    auto id = [b] (const char* n) { return PrismEQProcessor::pid (b, n); };
+    onAtt     = std::make_unique<BA> (s, id ("on"), onBtn);
+    dynOnAtt  = std::make_unique<BA> (s, id ("dynon"), dynOnBtn);
+    typeAtt   = std::make_unique<CA> (s, id ("type"), typeBox);
+    slopeAtt  = std::make_unique<CA> (s, id ("slope"), slopeBox);
+    stereoAtt = std::make_unique<CA> (s, id ("stereo"), stereoBox);
+    detAtt    = std::make_unique<CA> (s, id ("det"), detBox);
+    srcAtt    = std::make_unique<CA> (s, id ("src"), srcBox);
+    freqAtt   = std::make_unique<SA> (s, id ("freq"), freq);
+    gainAtt   = std::make_unique<SA> (s, id ("gain"), gain);
+    qAtt      = std::make_unique<SA> (s, id ("q"), q);
+    dynAtt    = std::make_unique<SA> (s, id ("dyn"), dyn);
+    thrAtt    = std::make_unique<SA> (s, id ("thr"), thr);
+    atkAtt    = std::make_unique<SA> (s, id ("atk"), atk);
+    relAtt    = std::make_unique<SA> (s, id ("rel"), rel);
 
     const Colour c = bandColour (b);
-    for (auto* k : { &freq, &gain, &q, &dyn, &thr })
+    for (auto* k : { &freq, &gain, &q, &dyn, &thr, &atk, &rel })
         k->setColour (Slider::rotarySliderFillColourId, c);
 
     refreshEnablement();
+    resized();
     repaint();
 }
 
@@ -99,12 +126,23 @@ void BandPanel::refreshEnablement()
     const auto& p = proc.bp[(size_t) band];
     const int t = (int) p.type->load();
     const bool g = eq::hasGain (t);
+    const bool dynamic = g && p.dynOn->load() > 0.5f;
     gain.setEnabled (g);
-    dyn.setEnabled (g);
-    thr.setEnabled (g && std::abs (p.dyn->load()) > 0.05f);
+    dynOnBtn.setEnabled (g);
+    for (Component* c : std::initializer_list<Component*> { &dyn, &thr, &atk, &rel, &detBox, &srcBox })
+        c->setEnabled (dynamic);
     slopeBox.setEnabled (eq::isCut (t));
     soloBtn.setEnabled (eq::BandSolo::soloable (t));
     soloBtn.setToggleState (proc.soloBand.load() == band, dontSendNotification);
+
+    // a band triggered by the sidechain while none is connected does nothing: say so
+    const bool wantsSc = dynamic && p.src->load() > 0.5f;
+    const bool showWarn = wantsSc && ! proc.sidechainConnected.load();
+    if (showWarn != scWarning.isVisible())
+    {
+        scWarning.setText (u8 ("Aucun sidechain branché"), dontSendNotification);
+        scWarning.setVisible (showWarn);
+    }
 }
 
 void BandPanel::setSelectionCount (int n)
@@ -125,6 +163,12 @@ void BandPanel::paint (Graphics& g)
     {
         g.setColour (bandColour (band));
         g.fillRoundedRectangle (r.withWidth (5.0f), 2.5f);
+        // frame around the dynamic section
+        if (! dynArea.isEmpty())
+        {
+            g.setColour (Colours::white.withAlpha (0.06f));
+            g.fillRoundedRectangle (dynArea.toFloat(), 5.0f);
+        }
     }
     else
     {
@@ -138,12 +182,12 @@ void BandPanel::paint (Graphics& g)
 void BandPanel::resized()
 {
     auto r = getLocalBounds().reduced (14, 10);
-    auto left = r.removeFromLeft (210);
+    auto left = r.removeFromLeft (190);
     title.setBounds (left.removeFromTop (22));
     left.removeFromTop (6);
     auto row = left.removeFromTop (24);
-    onBtn.setBounds (row.removeFromLeft (52));
-    soloBtn.setBounds (row.removeFromLeft (56));
+    onBtn.setBounds (row.removeFromLeft (48));
+    soloBtn.setBounds (row.removeFromLeft (52));
     delBtn.setBounds (row.withTrimmedLeft (6));
     left.removeFromTop (6);
     typeBox.setBounds (left.removeFromTop (24));
@@ -152,17 +196,40 @@ void BandPanel::resized()
     slopeBox.setBounds (row.removeFromLeft (row.getWidth() / 2 - 3));
     stereoBox.setBounds (row.withTrimmedLeft (6));
 
-    r.removeFromLeft (16);
-    const bool showKnobs = band >= 0;
-    const int kw = 92;
-    const std::array<std::pair<Slider*, Label*>, 5> knobs { { { &freq, &lFreq }, { &gain, &lGain }, { &q, &lQ }, { &dyn, &lDyn }, { &thr, &lThr } } };
-    for (auto [s, l] : knobs)
+    r.removeFromLeft (10);
+    const bool show = band >= 0;
+    const int dynColW = 104;
+    const int kw = jlimit (54, 92, (r.getWidth() - dynColW - 12) / 7);
+
+    auto place = [&] (Slider& s, Label& l)
     {
         auto col = r.removeFromLeft (kw);
-        l->setBounds (col.removeFromTop (16));
-        s->setBounds (col);
-        s->setVisible (showKnobs);
-        l->setVisible (showKnobs);
-    }
-}
+        l.setBounds (col.removeFromTop (16));
+        s.setBounds (col);
+        s.setVisible (show);
+        l.setVisible (show);
+        s.setTextBoxStyle (Slider::TextBoxBelow, false, kw - 4, 18);
+    };
+    place (freq, lFreq);
+    place (gain, lGain);
+    place (q, lQ);
 
+    // dynamic section: switch + detection + source, then range / threshold / attack / release
+    r.removeFromLeft (6);
+    dynArea = r.withWidth (dynColW + kw * 4 + 6).expanded (0, 4);
+    auto dcol = r.removeFromLeft (dynColW).reduced (4, 0);
+    dynOnBtn.setBounds (dcol.removeFromTop (24));
+    dcol.removeFromTop (6);
+    detBox.setBounds (dcol.removeFromTop (22));
+    dcol.removeFromTop (6);
+    srcBox.setBounds (dcol.removeFromTop (22));
+    scWarning.setBounds (dcol.removeFromTop (18));
+    for (Component* c : std::initializer_list<Component*> { &dynOnBtn, &detBox, &srcBox })
+        c->setVisible (show);
+    if (! show) { scWarning.setVisible (false); dynArea = {}; }
+
+    place (dyn, lDyn);
+    place (thr, lThr);
+    place (atk, lAtk);
+    place (rel, lRel);
+}

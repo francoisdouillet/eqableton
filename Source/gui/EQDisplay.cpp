@@ -370,6 +370,7 @@ void EQDisplay::showBandMenu (int b)
     m.addSeparator();
     m.addItem (1, p.on->load() > 0.5f ? u8 ("Désactiver (bypass)") : u8 ("Activer"));
     m.addItem (4, u8 ("Solo (écoute isolée)"), eq::BandSolo::soloable (type), proc.soloBand.load() == b);
+    m.addItem (5, u8 ("Dynamique"), eq::hasGain (type), p.dynOn->load() > 0.5f);
     m.addItem (2, "Supprimer");
     if (nSel > 1 && selected[(size_t) b])
         m.addItem (3, u8 ("Supprimer les ") + String (nSel) + u8 (" bandes sélectionnées"));
@@ -386,6 +387,13 @@ void EQDisplay::showBandMenu (int b)
         else if (r == 2)   self.deleteBand (b);
         else if (r == 3)   self.deleteSelected();
         else if (r == 4)   self.proc.soloBand.store (self.proc.soloBand.load() == b ? -1 : b);
+        else if (r == 5)
+        {
+            const bool turnOn = self.proc.bp[(size_t) b].dynOn->load() < 0.5f;
+            self.setParam (b, "dynon", turnOn ? 1.0f : 0.0f);
+            // a dynamic band needs a range to do anything: give it a sensible default
+            if (turnOn && std::abs (self.proc.bp[(size_t) b].dyn->load()) < 0.05f) self.setParam (b, "dyn", -6.0f);
+        }
         self.repaint();
     });
 }
@@ -909,6 +917,36 @@ void EQDisplay::paint (Graphics& g)
             f.closeSubPath();
             g.setColour (col.withAlpha (0.18f));
             g.fillPath (f);
+        }
+
+        // dynamic band: show the full range it can reach (static curve -> curve at gain + range)
+        const auto& bpar = proc.bp[(size_t) b];
+        if (focus && on && bpar.dynOn->load() > 0.5f && eq::hasGain ((int) bpar.type->load()) && std::abs (bpar.dyn->load()) > 0.05f)
+        {
+            const double sr = proc.currentSampleRate.load();
+            const float sc = proc.gainScale->load() * 0.01f;
+            const auto ext = eq::design ((int) bpar.type->load(), bpar.freq->load(), (bpar.gain->load() + bpar.dyn->load()) * sc,
+                                         bpar.q->load(), (int) bpar.slope->load(), sr);
+            const auto stat = eq::design ((int) bpar.type->load(), bpar.freq->load(), bpar.gain->load() * sc,
+                                          bpar.q->load(), (int) bpar.slope->load(), sr);
+            Path extP, zone;
+            for (int c = 0; c < cols; ++c)
+            {
+                const double f = colFreq[(size_t) c];
+                const float ye = clampY ((float) eq::magnitudeDb (ext, jmin (f, sr * 0.49), sr));
+                c == 0 ? extP.startNewSubPath (colX (c), ye) : extP.lineTo (colX (c), ye);
+            }
+            zone = extP;
+            for (int c = cols - 1; c >= 0; --c)
+                zone.lineTo (colX (c), clampY ((float) eq::magnitudeDb (stat, jmin (colFreq[(size_t) c], sr * 0.49), sr)));
+            zone.closeSubPath();
+            g.setColour (col.withAlpha (0.12f));
+            g.fillPath (zone);
+            Path dashed;
+            const float dashes[] = { 4.0f, 4.0f };
+            PathStrokeType (1.2f).createDashedStroke (dashed, extP, dashes, 2);
+            g.setColour (col.withAlpha (0.8f));
+            g.fillPath (dashed);
         }
         g.setColour (col.withAlpha (focus ? 0.9f : 0.35f));
         g.strokePath (p, PathStrokeType (focus ? 1.6f : 1.0f));

@@ -13,7 +13,13 @@ struct BandSettings
     bool active = false;          // band exists and is switched on
     int type = Bell, slope = 1, mode = StereoBoth;
     double freq = 1000, gainDb = 0, q = 1;
+
+    // dynamic EQ
+    bool dynOn = false;
     double dynRangeDb = 0, dynThresholdDb = -30;
+    double attackMs = 5, releaseMs = 80;
+    bool rms = false;        // detection: peak (false) or RMS (true)
+    bool external = false;   // trigger: own signal (false) or external sidechain (true)
 };
 
 // One EQ band: parameter smoothing, coefficient updates, dynamic gain and
@@ -33,7 +39,10 @@ public:
 
     // Processes len samples in place (r == nullptr for a mono bus).
     // smoothA = one-pole smoothing factor for this sub-block.
-    void process (const BandSettings& s, float* l, float* r, int len, double smoothA);
+    // scL / scR = external sidechain (nullptr when the host has not connected one);
+    // a band set to "external" with no sidechain connected stays static (no trigger).
+    void process (const BandSettings& s, float* l, float* r, int len, double smoothA,
+                  const float* scL = nullptr, const float* scR = nullptr);
 
     // Current dynamic gain offset in dB (for the GUI).
     double currentDynamicDb() const { return cur.bypass ? 0.0 : designedDyn; }

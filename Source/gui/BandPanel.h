@@ -2,6 +2,8 @@
 
 #include "../PluginProcessor.h"
 
+// Controls of the selected band: type / slope / routing, frequency / gain / Q, and the
+// dynamic EQ section (switch, detection, source, range, threshold, attack, release).
 class BandPanel : public juce::Component
 {
 public:
@@ -20,14 +22,15 @@ private:
 
     PrismEQProcessor& proc;
     int band = -1, selCount = 0;
-    juce::Label title;
-    juce::ToggleButton onBtn;
+    juce::Rectangle<int> dynArea;
+    juce::Label title, scWarning;
+    juce::ToggleButton onBtn, dynOnBtn;
     juce::TextButton soloBtn, delBtn;
-    juce::ComboBox typeBox, slopeBox, stereoBox;
-    juce::Slider freq, gain, q, dyn, thr;
-    juce::Label lFreq, lGain, lQ, lDyn, lThr;
+    juce::ComboBox typeBox, slopeBox, stereoBox, detBox, srcBox;
+    juce::Slider freq, gain, q, dyn, thr, atk, rel;
+    juce::Label lFreq, lGain, lQ, lDyn, lThr, lAtk, lRel;
 
-    std::unique_ptr<BA> onAtt;
-    std::unique_ptr<CA> typeAtt, slopeAtt, stereoAtt;
-    std::unique_ptr<SA> freqAtt, gainAtt, qAtt, dynAtt, thrAtt;
+    std::unique_ptr<BA> onAtt, dynOnAtt;
+    std::unique_ptr<CA> typeAtt, slopeAtt, stereoAtt, detAtt, srcAtt;
+    std::unique_ptr<SA> freqAtt, gainAtt, qAtt, dynAtt, thrAtt, atkAtt, relAtt;
 };

@@ -14,7 +14,8 @@ public:
     // older versions in setStateInformation.
     //  1 = PrismEQ 1.0.0 (no version tag)
     //  2 = adds "input" and "bypass" parameters, All Pass band type
-    static constexpr int kStateVersion = 2;
+    //  3 = dynamic EQ: per-band on/off, attack, release, detection, source (sidechain bus)
+    static constexpr int kStateVersion = 3;
 
     PrismEQProcessor();
     ~PrismEQProcessor() override = default;
@@ -72,11 +73,14 @@ public:
     // not saved in the project (a project must never reopen in solo).
     std::atomic<int> soloBand { -1 };
 
+    // True while the host feeds the sidechain input (GUI warns when a band needs it).
+    std::atomic<bool> sidechainConnected { false };
+
     // Output peak (linear) per channel since the GUI last read it (GUI uses exchange (0)).
     std::array<std::atomic<float>, 2> outPeak { { 0.0f, 0.0f } };
 
 private:
-    void processChunk (juce::AudioBuffer<float>&, bool forceBypass);
+    void processChunk (juce::AudioBuffer<float>&, const float* scL, const float* scR, bool forceBypass);
     void process (juce::AudioBuffer<float>&, bool forceBypass);
     void pushAnalyzer (AnalyzerFifo&, const float* L, const float* R, int n);
 
