@@ -214,6 +214,6 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 ## Outils de développement
 - `PrismEQSnapshot.exe [mode de phase]` avec `PRISMEQ_SNAPSHOT=<fichier.png>` : dessine l'interface **hors écran** (aucune fenêtre,
   ne vole pas le premier plan) avec 4 bandes de démonstration et enregistre l'image. Sert à vérifier la mise en page sans DAW.
-- Paramètres : 10 globaux + 24 × 15 = 370 (+ 1 « programme ») ; état version 5.
+- Paramètres : 10 globaux + 24 × 18 = 442 (+ 1 « programme ») ; état version 6.
 - 30/11/2026 — Fonctions rapides Pro-Q 4 : Tilt plat, Brickwall, filtre du détecteur réglable, mesure CPU, échelle de l'interface 75–150 %, état v6 — 199/199 tests.
   Restent (gros chantiers) : EQ Sketch, EQ Match, Spectral dynamics, modes Character, pentes continues, instance list / collisions.
