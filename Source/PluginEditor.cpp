@@ -81,6 +81,35 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     anaAtt   = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "analyzer", analyzerBox);
     rangeAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "range", rangeBox);
 
+    autoGainBtn.setButtonText ("Gain auto");
+    autoGainBtn.setTooltip (u8 ("Compense automatiquement le changement de volume dû à l'égalisation, "
+                                "pour comparer à volume égal"));
+    invertBtn.setButtonText (u8 ("Phase Ø"));
+    invertBtn.setTooltip (u8 ("Inverser la polarité du signal de sortie"));
+    for (auto* b : { &autoGainBtn, &invertBtn }) addAndMakeVisible (*b);
+    autoGainAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "autogain", autoGainBtn);
+    invertAtt   = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "invert", invertBtn);
+
+    // ---- workflow: presets, undo / redo, A/B ----
+    presetBtn.setTooltip (u8 ("Presets d'usine et presets personnels : charger, enregistrer, renommer, supprimer"));
+    presetBtn.onClick = [this] { showPresetMenu(); };
+    addAndMakeVisible (presetBtn);
+
+    undoBtn.setTooltip (u8 ("Annuler (Ctrl+Z)"));
+    redoBtn.setTooltip (u8 ("Rétablir (Ctrl+Y)"));
+    undoBtn.onClick = [this] { proc.undo(); };
+    redoBtn.onClick = [this] { proc.redo(); };
+    abBtn.setTooltip (u8 ("Comparer deux réglages : cliquez pour passer de A à B"));
+    abBtn.onClick = [this] { proc.toggleAB(); };
+    copyAbBtn.setTooltip (u8 ("Copier le réglage actuel dans l'autre emplacement"));
+    copyAbBtn.onClick = [this] { proc.copyToOtherSlot(); };
+    for (Component* b : std::initializer_list<Component*> { &undoBtn, &redoBtn, &abBtn, &copyAbBtn }) addAndMakeVisible (*b);
+
+    analyzerBox.setTooltip (u8 ("Analyseur de spectre : avant l'EQ (Pre), après (Post) ou les deux"));
+    rangeBox.setTooltip (u8 ("Échelle verticale de la courbe d'EQ"));
+    analyzerLabel.setVisible (false);
+    rangeLabel.setVisible (false);
+
     setResizable (true, true);
     setResizeLimits (1000, 560, 2400, 1500);
     setSize (1240, 700);
@@ -98,6 +127,139 @@ void PrismEQEditor::timerCallback()
 {
     panel.refreshEnablement();
     panel.setSelectionCount (display.numSelected());
+    undoBtn.setEnabled (proc.canUndo());
+    redoBtn.setEnabled (proc.canRedo());
+    const String ab = proc.activeSlot() == 'A' ? "A" : "B";
+    if (abBtn.getButtonText() != ab)
+    {
+        abBtn.setButtonText (ab);
+        copyAbBtn.setButtonText (ab == "A" ? u8 ("A→B") : u8 ("B→A"));
+    }
+    refreshPresetButton();
+}
+
+bool PrismEQEditor::keyPressed (const KeyPress& k)
+{
+    const auto mods = k.getModifiers();
+    if (mods.isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
+    {
+        if (mods.isShiftDown()) proc.redo(); else proc.undo();
+        return true;
+    }
+    if (mods.isCommandDown() && (k.getKeyCode() == 'Y' || k.getKeyCode() == 'y'))
+    {
+        proc.redo();
+        return true;
+    }
+    return false;
+}
+
+void PrismEQEditor::layoutLeftTools()
+{
+    auto t = leftToolsArea;
+    undoBtn.setBounds (t.removeFromLeft (30));
+    t.removeFromLeft (2);
+    redoBtn.setBounds (t.removeFromLeft (30));
+    t.removeFromLeft (8);
+    abBtn.setBounds (t.removeFromLeft (30));
+    t.removeFromLeft (2);
+    copyAbBtn.setBounds (t.removeFromLeft (46));
+}
+
+void PrismEQEditor::refreshPresetButton()
+{
+    const auto name = proc.getPresetName();
+    const String text = name.isEmpty() ? String ("Presets") : "Preset : " + name;
+    if (presetBtn.getButtonText() != text) presetBtn.setButtonText (text);
+}
+
+void PrismEQEditor::askPresetName (const String& title, const String& initial, std::function<void (String)> onOk)
+{
+    auto* w = new AlertWindow (title, u8 ("Nom du preset :"), MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", initial);
+    w->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+    w->addButton ("Annuler", 0, KeyPress (KeyPress::escapeKey));
+    Component::SafePointer<PrismEQEditor> safe (this);
+    w->enterModalState (true, ModalCallbackFunction::create ([safe, w, onOk] (int result)
+    {
+        const auto name = PresetManager::sanitise (w->getTextEditorContents ("name"));
+        if (safe != nullptr && result == 1 && name.isNotEmpty()) onOk (name);
+    }), true);
+}
+
+void PrismEQEditor::saveUserPreset (const String& name)
+{
+    auto doSave = [this, name]
+    {
+        proc.setPresetName (name);
+        if (auto xml = proc.stateToXml())
+            if (! presets.save (name, *xml))
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "PrismEQ",
+                                                  u8 ("Impossible d'enregistrer le preset dans\n") + presets.folder().getFullPathName());
+    };
+    if (! presets.exists (name)) { doSave(); return; }
+
+    Component::SafePointer<PrismEQEditor> safe (this);
+    AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "PrismEQ",
+                                  u8 ("Le preset « ") + name + u8 (" » existe déjà. Le remplacer ?"),
+                                  "Remplacer", "Annuler", this,
+                                  ModalCallbackFunction::create ([safe, doSave] (int r) { if (safe != nullptr && r == 1) doSave(); }));
+}
+
+void PrismEQEditor::showPresetMenu()
+{
+    PopupMenu m;
+    const auto& factoryList = factory::presets();
+    m.addSectionHeader (u8 ("Presets d'usine"));
+    for (int i = 0; i < (int) factoryList.size(); ++i)
+        m.addItem (1000 + i, String::fromUTF8 (factoryList[(size_t) i].name));
+
+    const auto userList = presets.list();
+    const auto current = proc.getPresetName();
+    m.addSectionHeader ("Mes presets");
+    if (userList.isEmpty()) m.addItem (-1, u8 ("(aucun pour l'instant)"), false);
+    for (int i = 0; i < userList.size(); ++i)
+        m.addItem (2000 + i, userList[i], true, userList[i] == current);
+
+    const bool isUser = current.isNotEmpty() && presets.exists (current);
+    m.addSeparator();
+    m.addItem (1, u8 ("Enregistrer sous…"));
+    m.addItem (2, u8 ("Renommer « ") + current + u8 (" »…"), isUser);
+    m.addItem (3, u8 ("Supprimer « ") + current + u8 (" »…"), isUser);
+    m.addItem (4, u8 ("Ouvrir le dossier des presets"));
+
+    Component::SafePointer<PrismEQEditor> safe (this);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&presetBtn), [safe, userList, current] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        auto& ed = *safe;
+        if (r >= 2000)
+        {
+            const auto name = userList[r - 2000];
+            if (auto xml = ed.presets.load (name)) { ed.proc.loadStateXml (*xml); ed.proc.setPresetName (name); }
+        }
+        else if (r >= 1000) ed.proc.applyFactoryPreset (r - 1000);
+        else if (r == 1) ed.askPresetName (u8 ("Enregistrer le preset"), current, [safe] (String n) { if (safe != nullptr) safe->saveUserPreset (n); });
+        else if (r == 2) ed.askPresetName (u8 ("Renommer le preset"), current, [safe, current] (String n)
+        {
+            if (safe == nullptr) return;
+            if (safe->presets.rename (current, n)) safe->proc.setPresetName (n);
+            else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "PrismEQ", u8 ("Impossible de renommer (le nom existe peut-être déjà)."));
+        });
+        else if (r == 3)
+            AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "PrismEQ",
+                                          u8 ("Supprimer le preset « ") + current + u8 (" » ?\nIl sera placé dans la corbeille."),
+                                          "Supprimer", "Annuler", &ed,
+                                          ModalCallbackFunction::create ([safe, current] (int res)
+                                          {
+                                              if (safe != nullptr && res == 1 && safe->presets.remove (current)) safe->proc.setPresetName ({});
+                                          }));
+        else if (r == 4)
+        {
+            ed.presets.folder().createDirectory();
+            ed.presets.folder().startAsProcess();
+        }
+    });
 }
 
 void PrismEQEditor::paint (Graphics& g)
@@ -109,27 +271,28 @@ void PrismEQEditor::paint (Graphics& g)
     g.drawText ("Prism", top, Justification::centredLeft);
     g.setColour (Colours::white);
     g.drawText ("EQ", top.withTrimmedLeft (58), Justification::centredLeft);
-    if (getWidth() >= 1150)   // subtitle only when there is room next to the top-bar controls
-    {
-        g.setColour (kText.withAlpha (0.6f));
-        g.setFont (Font (FontOptions (12.0f)));
-        g.drawText (u8 ("24 bandes  •  dynamique  •  M/S"), top.withTrimmedLeft (100), Justification::centredLeft);
-    }
 }
 
 void PrismEQEditor::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop (42).reduced (14, 8);
-    rangeBox.setBounds (top.removeFromRight (96));
-    rangeLabel.setBounds (top.removeFromRight (56));
+
+    // left: title, presets (+ undo / redo / A-B, step 8b)
+    top.removeFromLeft (100);
+    presetBtn.setBounds (top.removeFromLeft (190));
+    top.removeFromLeft (6);
+    leftToolsArea = top;   // laid out by layoutLeftTools()
+    layoutLeftTools();
+
+    // right: display range, analyzer, bypass, enlarge
+    rangeBox.setBounds (top.removeFromRight (90));
     top.removeFromRight (8);
     analyzerSettingsBtn.setBounds (top.removeFromRight (74));
     top.removeFromRight (4);
     freezeBtn.setBounds (top.removeFromRight (58));
     top.removeFromRight (4);
     analyzerBox.setBounds (top.removeFromRight (112));
-    analyzerLabel.setBounds (top.removeFromRight (70));
     top.removeFromRight (12);
     bypassBtn.setBounds (top.removeFromRight (80));
     top.removeFromRight (6);
@@ -141,6 +304,10 @@ void PrismEQEditor::resized()
     panel.setBounds (bottom);
 
     globals = globals.reduced (6, 4);
+    auto toggles = globals.removeFromBottom (22);
+    autoGainBtn.setBounds (toggles.removeFromLeft (toggles.getWidth() / 2));
+    invertBtn.setBounds (toggles);
+    globals.removeFromBottom (2);
     const int kw = globals.getWidth() / 3;
     for (auto [s, l] : { std::pair<Slider*, Label*> (&inSlider, &inLabel), std::pair<Slider*, Label*> (&scaleSlider, &scaleLabel),
                          std::pair<Slider*, Label*> (&outSlider, &outLabel) })

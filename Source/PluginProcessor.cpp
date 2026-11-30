@@ -22,6 +22,106 @@ PrismEQProcessor::PrismEQProcessor()
     analyzerMode = apvts.getRawParameterValue ("analyzer");
     displayRange = apvts.getRawParameterValue ("range");
     bypassParam  = apvts.getParameter ("bypass");
+    autoGain     = apvts.getRawParameterValue ("autogain");
+    invert       = apvts.getRawParameterValue ("invert");
+    addListener (&gestureListener);
+    startTimerHz (20);
+}
+
+PrismEQProcessor::~PrismEQProcessor()
+{
+    stopTimer();
+    removeListener (&gestureListener);
+}
+
+// Loudness change of the static EQ curve, averaged in power over 20 Hz - 20 kHz with equal
+// weight per octave (the spectrum of pink noise, close to the average spectrum of music).
+// Auto gain applies the opposite. Dynamic movements are not compensated (they are momentary);
+// L/R/M/S bands are counted as if they acted on the whole signal.
+float PrismEQProcessor::computeAutoGainDb (const std::array<BandParams, kNumBands>& bands, float scale, double sampleRate)
+{
+    std::array<eq::Cascade, kNumBands> cas;
+    std::array<bool, kNumBands> active {};
+    bool any = false;
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        const auto& p = bands[(size_t) b];
+        active[(size_t) b] = p.used->load() > 0.5f && p.on->load() > 0.5f;
+        if (! active[(size_t) b]) continue;
+        any = true;
+        cas[(size_t) b] = eq::design ((int) p.type->load(), p.freq->load(), p.gain->load() * scale, p.q->load(), (int) p.slope->load(), sampleRate);
+    }
+    if (! any) return 0.0f;
+
+    constexpr int pointsPerOctave = 12;
+    const double fLo = 20.0, fHi = jmin (20000.0, sampleRate * 0.49);
+    const int n = (int) (std::log2 (fHi / fLo) * pointsPerOctave);
+    double meanPow = 0.0;
+    for (int i = 0; i <= n; ++i)
+    {
+        const double f = fLo * std::pow (2.0, i / (double) pointsPerOctave);
+        double db = 0.0;
+        for (int b = 0; b < kNumBands; ++b)
+            if (active[(size_t) b]) db += eq::magnitudeDb (cas[(size_t) b], f, sampleRate);
+        meanPow += std::pow (10.0, db / 10.0);
+    }
+    meanPow /= (n + 1);
+    return (float) jlimit (-24.0, 24.0, -10.0 * std::log10 (jmax (meanPow, 1e-6)));
+}
+
+void PrismEQProcessor::timerCallback()
+{
+    autoGainDb.store (computeAutoGainDb (bp, gainScale->load() * 0.01f, currentSampleRate.load()));
+}
+
+//==============================================================================
+// Undo / redo, A/B
+
+UndoHistory::Snapshot PrismEQProcessor::snapshot() const
+{
+    UndoHistory::Snapshot s;
+    for (auto* p : getParameters()) s.push_back (p->getValue());
+    return s;
+}
+
+void PrismEQProcessor::applySnapshot (const UndoHistory::Snapshot& s)
+{
+    const ScopedValueSetter<bool> guard (applyingSnapshot, true);
+    const auto& ps = getParameters();
+    for (int i = 0; i < jmin (ps.size(), (int) s.size()); ++i)
+    {
+        auto* rp = dynamic_cast<RangedAudioParameter*> (ps[i]);
+        if (rp == nullptr || rp->paramID == "bypass" || rp->paramID == "analyzer" || rp->paramID == "range") continue;
+        if (rp->getValue() != s[(size_t) i]) rp->setValueNotifyingHost (s[(size_t) i]);
+    }
+}
+
+void PrismEQProcessor::captureUndo()
+{
+    if (! applyingSnapshot)
+        history.push (snapshot(), Time::getMillisecondCounterHiRes());
+}
+
+void PrismEQProcessor::undo() { if (history.canUndo()) applySnapshot (history.undo (snapshot())); }
+void PrismEQProcessor::redo() { if (history.canRedo()) applySnapshot (history.redo (snapshot())); }
+
+void PrismEQProcessor::toggleAB()
+{
+    captureUndo();
+    auto current = stateToXml();
+    if (otherSlot == nullptr) otherSlot = std::make_unique<XmlElement> (*current);   // first use: B starts as a copy of A
+    const XmlElement target (*otherSlot);
+    otherSlot = std::move (current);
+    {
+        const ScopedValueSetter<bool> guard (applyingSnapshot, true);
+        loadStateXml (target);
+    }
+    slotIsB = ! slotIsB;
+}
+
+void PrismEQProcessor::copyToOtherSlot()
+{
+    otherSlot = stateToXml();
 }
 
 bool PrismEQProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -48,7 +148,8 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
     solo.prepare (sr);
     dry.setSize (2, kMaxChunk);
     outSmooth.reset (sampleRate, 0.05);
-    outSmooth.setCurrentAndTargetValue (Decibels::decibelsToGain (outGain->load()));
+    autoGainDb.store (computeAutoGainDb (bp, gainScale->load() * 0.01f, sampleRate));
+    outSmooth.setCurrentAndTargetValue (outputTarget());
     inSmooth.reset (sampleRate, 0.05);
     inSmooth.setCurrentAndTargetValue (Decibels::decibelsToGain (inGain->load()));
     bypassMix.reset (sampleRate, eq::EQBand::kFadeSeconds);
@@ -183,7 +284,9 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, const float* sc
     }
 
     // Output gain
-    outSmooth.setTargetValue (Decibels::decibelsToGain (outGain->load()));
+    // Output stage: output gain x auto gain x polarity. The linear ramp makes a polarity
+    // flip pass smoothly through zero (50 ms) instead of jumping: no click.
+    outSmooth.setTargetValue (outputTarget());
     if (outSmooth.isSmoothing() || std::abs (outSmooth.getCurrentValue() - 1.0f) > 1e-6f)
         outSmooth.applyGain (buffer, n);
 
@@ -242,13 +345,106 @@ void PrismEQProcessor::getStateInformation (MemoryBlock& destData)
         copyXmlToBinary (*xml, destData);
 }
 
+std::unique_ptr<XmlElement> PrismEQProcessor::stateToXml()
+{
+    MemoryBlock mb;
+    getStateInformation (mb);
+    return getXmlFromBinary (mb.getData(), (int) mb.getSize());
+}
+
 void PrismEQProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return;
+    applyStateTree (ValueTree::fromXml (*xml));
+}
 
-    const auto tree = ValueTree::fromXml (*xml);
+void PrismEQProcessor::loadStateXml (const XmlElement& xml)
+{
+    if (! xml.hasTagName (apvts.state.getType())) return;
+    captureUndo();
+    auto tree = ValueTree::fromXml (xml);
+
+    // A preset changes the sound, not the session: keep the current bypass,
+    // analyzer / display choices and view preferences.
+    for (auto* id : { "bypass", "analyzer", "range" })
+        if (auto* rp = apvts.getParameter (id))
+        {
+            auto child = tree.getChildWithProperty ("id", id);
+            if (child.isValid()) child.setProperty ("value", rp->convertFrom0to1 (rp->getValue()), nullptr);
+        }
+    for (int i = 0; i < apvts.state.getNumProperties(); ++i)
+    {
+        const auto name = apvts.state.getPropertyName (i);
+        if (name.toString() != "stateVersion" && name.toString() != "presetName")
+            tree.setProperty (name, apvts.state.getProperty (name), nullptr);
+    }
+    applyStateTree (tree);
+}
+
+void PrismEQProcessor::resetToDefaults()
+{
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
+            if (rp->paramID != "bypass" && rp->paramID != "analyzer" && rp->paramID != "range")
+                rp->setValueNotifyingHost (rp->getDefaultValue());
+}
+
+int PrismEQProcessor::getNumPrograms() { return (int) factory::presets().size(); }
+
+const String PrismEQProcessor::getProgramName (int index)
+{
+    const auto& list = factory::presets();
+    return isPositiveAndBelow (index, (int) list.size()) ? String::fromUTF8 (list[(size_t) index].name) : String();
+}
+
+void PrismEQProcessor::setCurrentProgram (int index)
+{
+    if (! isPositiveAndBelow (index, getNumPrograms())) return;
+    // Hosts may change programs from any thread; parameters are changed on the message thread.
+    if (MessageManager::existsAndIsCurrentThread())
+        applyFactoryPreset (index);
+    else
+        MessageManager::callAsync ([safe = WeakReference<PrismEQProcessor> (this), index]
+        {
+            if (auto* p = safe.get()) p->applyFactoryPreset (index);
+        });
+}
+
+void PrismEQProcessor::applyFactoryPreset (int index)
+{
+    const auto& list = factory::presets();
+    if (! isPositiveAndBelow (index, (int) list.size())) return;
+    currentProgram = index;
+
+    captureUndo();
+    const ScopedValueSetter<bool> guard (applyingSnapshot, true);   // one undo step for the whole preset
+    resetToDefaults();
+    auto set = [this] (int b, const char* n, float v)
+    {
+        if (auto* p = apvts.getParameter (params::bandId (b, n)))
+            p->setValueNotifyingHost (p->convertTo0to1 (v));
+    };
+    int b = 0;
+    for (const auto& band : list[(size_t) index].bands)
+    {
+        set (b, "type", (float) band.type);  set (b, "freq", band.freq);
+        set (b, "gain", band.gain);          set (b, "q", band.q);
+        set (b, "slope", (float) band.slope);
+        if (band.dyn)
+        {
+            set (b, "dynon", 1.0f);   set (b, "dyn", band.range);  set (b, "thr", band.threshold);
+            set (b, "atk", band.attackMs); set (b, "rel", band.releaseMs);
+        }
+        set (b, "used", 1.0f);
+        ++b;
+    }
+    setPresetName (index == 0 ? String() : String::fromUTF8 (list[(size_t) index].name));
+}
+
+void PrismEQProcessor::applyStateTree (const ValueTree& tree)
+{
     const int version = tree.getProperty ("stateVersion", 1);   // 1.0.0 saved no version
 
     apvts.replaceState (tree);

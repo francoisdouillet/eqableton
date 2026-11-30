@@ -87,6 +87,9 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "input", 2 }, "Entree", NormalisableRange<float> (-24.0f, 24.0f, 0.01f), 0.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "bypass", 2 }, "Bypass", false));
+    // Added in state version 4
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "autogain", 4 }, "Gain auto", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "invert", 4 }, "Phase inversee", false));
 
     for (int b = 0; b < kNumBands; ++b)
     {

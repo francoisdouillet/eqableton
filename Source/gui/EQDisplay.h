@@ -3,6 +3,7 @@
 #include "../PluginProcessor.h"
 #include "../dsp/SpectrumAnalyzer.h"
 #include "DisplayMath.h"
+#include "../BandClipboard.h"
 
 // Interactive EQ graph: spectrum, band curves, draggable band nodes.
 //
@@ -39,6 +40,10 @@ public:
     void deleteSelected();
     void deleteBand (int b);
     std::function<void (int)> onSelectionChanged;
+
+    // Copy / paste bands through the system clipboard (works between instances)
+    int copySelected();      // returns how many bands were copied
+    int pasteBands();        // returns how many bands were pasted (free slots only)
 
     // Analyzer
     void showAnalyzerMenu();

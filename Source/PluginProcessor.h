@@ -6,8 +6,10 @@
 #include "dsp/EQBand.h"
 #include "dsp/AnalyzerFifo.h"
 #include "dsp/BandSolo.h"
+#include "PresetManager.h"
+#include "UndoHistory.h"
 
-class PrismEQProcessor : public juce::AudioProcessor
+class PrismEQProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     // Saved in every project. Increase when the state format changes and handle
@@ -15,10 +17,11 @@ public:
     //  1 = PrismEQ 1.0.0 (no version tag)
     //  2 = adds "input" and "bypass" parameters, All Pass band type
     //  3 = dynamic EQ: per-band on/off, attack, release, detection, source (sidechain bus)
-    static constexpr int kStateVersion = 3;
+    //  4 = "autogain" and "invert" (phase) parameters
+    static constexpr int kStateVersion = 4;
 
     PrismEQProcessor();
-    ~PrismEQProcessor() override = default;
+    ~PrismEQProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -40,14 +43,37 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    // Factory presets are exposed to the host as programs (index 0 = "Initialiser").
+    int getNumPrograms() override;
+    int getCurrentProgram() override { return currentProgram; }
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // Presets (message thread): the complete state as XML, and loading one back
+    // (same path as reopening a project: version migration included).
+    std::unique_ptr<juce::XmlElement> stateToXml();
+    void loadStateXml (const juce::XmlElement& xml);
+    void applyFactoryPreset (int index);
+    juce::String getPresetName() const { return apvts.state.getProperty ("presetName", "").toString(); }
+    void setPresetName (const juce::String& n) { apvts.state.setProperty ("presetName", n, nullptr); }
+
+    // Undo / redo of edits made in the plugin window (message thread). Snapshots are taken
+    // automatically when an edit gesture starts; call captureUndo() before a programmatic
+    // change (preset load, A/B switch). Bypass and display choices are never undone.
+    void captureUndo();
+    void undo();
+    void redo();
+    bool canUndo() const { return history.canUndo(); }
+    bool canRedo() const { return history.canRedo(); }
+
+    // A/B comparison: two complete settings; the inactive one is kept in memory.
+    void toggleAB();
+    void copyToOtherSlot();            // current settings -> the inactive slot
+    char activeSlot() const { return slotIsB ? 'B' : 'A'; }
 
     // Shortcuts used by the GUI
     static juce::String pid (int band, const char* name) { return params::bandId (band, name); }
@@ -59,7 +85,7 @@ public:
 
     using BandParams = params::BandParams;
     std::array<BandParams, kNumBands> bp;
-    std::atomic<float>* outGain = nullptr, *inGain = nullptr, *bypass = nullptr,
+    std::atomic<float>* outGain = nullptr, *inGain = nullptr, *bypass = nullptr, *autoGain = nullptr, *invert = nullptr,
                       *gainScale = nullptr, *analyzerMode = nullptr, *displayRange = nullptr;
 
     // Analyzer data: audio thread -> GUI, lock-free
@@ -79,12 +105,43 @@ public:
     // Output peak (linear) per channel since the GUI last read it (GUI uses exchange (0)).
     std::array<std::atomic<float>, 2> outPeak { { 0.0f, 0.0f } };
 
+    // Auto gain: level correction (dB) that cancels the loudness change of the static EQ curve,
+    // recomputed on the message thread whenever the bands change (see timerCallback).
+    std::atomic<float> autoGainDb { 0.0f };
+    static float computeAutoGainDb (const std::array<BandParams, kNumBands>&, float gainScale, double sampleRate);
+
 private:
     void processChunk (juce::AudioBuffer<float>&, const float* scL, const float* scR, bool forceBypass);
     void process (juce::AudioBuffer<float>&, bool forceBypass);
     void pushAnalyzer (AnalyzerFifo&, const float* L, const float* R, int n);
 
     juce::AudioProcessorParameter* bypassParam = nullptr;
+    int currentProgram = 0;
+    void timerCallback() override;   // auto gain update (20 Hz, message thread)
+    float outputTarget() const
+    {
+        float g = juce::Decibels::decibelsToGain (outGain->load());
+        if (autoGain->load() > 0.5f) g *= juce::Decibels::decibelsToGain (autoGainDb.load());
+        return invert->load() > 0.5f ? -g : g;
+    }
+
+    // edit gestures from the plugin window -> undo snapshots
+    struct GestureListener : juce::AudioProcessorListener
+    {
+        explicit GestureListener (PrismEQProcessor& o) : owner (o) {}
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override { owner.captureUndo(); }
+        PrismEQProcessor& owner;
+    } gestureListener { *this };
+    UndoHistory history;
+    bool applyingSnapshot = false;
+    UndoHistory::Snapshot snapshot() const;
+    void applySnapshot (const UndoHistory::Snapshot&);
+    std::unique_ptr<juce::XmlElement> otherSlot;
+    bool slotIsB = false;
+    void applyStateTree (const juce::ValueTree& tree);
+    void resetToDefaults();
     std::array<eq::EQBand, kNumBands> bands;
     eq::BandSolo solo;
     double sr = 44100.0;
@@ -94,5 +151,6 @@ private:
     static constexpr int kSub = 32;         // parameters are re-read every 32 samples
     static constexpr int kMaxChunk = 2048;  // host blocks are processed in chunks of this size
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (PrismEQProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PrismEQProcessor)
 };

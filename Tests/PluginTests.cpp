@@ -13,6 +13,9 @@
 #include "../Source/dsp/SpectrumAnalyzer.h"
 #include "../Source/gui/DisplayMath.h"
 #include "../Source/Parameters.h"
+#include "../Source/PresetManager.h"
+#include "../Source/UndoHistory.h"
+#include "../Source/BandClipboard.h"
 
 using namespace juce;
 
@@ -219,7 +222,7 @@ void testLoad()
     check ("Nom du plugin = PrismEQ", r.p->getName() == "PrismEQ", r.p->getName());
     // 6 global + 24 x 10 band parameters; our own "Bypass" is the host bypass (no extra wrapper parameter)
     const auto& ps = r.p->getParameters();
-    check ("366 parametres exposes a l'hote (6 globaux + 24 x 15)", ps.size() == 366, String (ps.size()));
+    check ("369 parametres exposes a l'hote (8 globaux + 24 x 15 + 1 programme)", ps.size() == 369, String (ps.size()));
     auto* bypass = r.p->getBypassParameter();
     check ("Le bypass de l'hote est le parametre Bypass de PrismEQ", bypass != nullptr && bypass->getName (64) == "Bypass",
            bypass != nullptr ? bypass->getName (64) : String ("aucun"));
@@ -444,7 +447,7 @@ void testState()
         MemoryBlock inner;
         if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
         auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
-        check ("L'etat sauvegarde porte un numero de version (3)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 3,
+        check ("L'etat sauvegarde porte un numero de version (4)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 4,
                xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
 
         // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
@@ -488,7 +491,7 @@ void testState()
         {
             if (mismatches++ == 0) first = params[i]->getName (64) + " " + String (values[(size_t) i]) + " -> " + String (params[i]->getValue());
         }
-    check ("Les 366 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
+    check ("Les 369 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
 }
 
 void testTextEntry()
@@ -831,6 +834,174 @@ void testDynamicMigration()
     check ("Attaque reprend la valeur d'avant (5 ms)", std::abs (atk0 - 5.0) < 1e-3, String (atk0, 2) + " ms");
 }
 
+// --- Presets: factory presets through the host's program interface, user preset files ---
+void testPresets()
+{
+    section ("Presets d'usine (programmes de l'hote) et presets utilisateur");
+    {
+        Rig r (48000, 512);
+        String names;
+        for (int i = 0; i < r.p->getNumPrograms(); ++i) names << r.p->getProgramName (i) << (i + 1 < r.p->getNumPrograms() ? ", " : "");
+        check ("7 presets d'usine exposes a Ableton", r.p->getNumPrograms() == 7, names);
+
+        r.p->setCurrentProgram (2);   // Basse
+        r.settle();
+        const double t0 = stateValue (*r.p, "b0_type"), f0 = stateValue (*r.p, "b0_freq"), s0 = stateValue (*r.p, "b0_slope"), u5 = stateValue (*r.p, "b5_used");
+        check ("Preset Basse : bande 1 = coupe-bas 30 Hz 24 dB/oct, bandes inutilisees vides",
+               (int) t0 == eq::LowCut && std::abs (f0 - 30.0) < 0.01 && (int) s0 == 3 && u5 < 0.5,
+               "type " + String ((int) t0) + ", " + String (f0, 1) + " Hz, pente " + String ((int) s0));
+        const double sub = r.sineGain (12.0, 0.25f, 0.25f, 2.0)[0];
+        check ("Preset Basse : l'audio suit (12 Hz fortement coupe)", sub < -20.0, db (sub));
+
+        r.p->setCurrentProgram (1);   // Voix (contains a dynamic band)
+        r.settle();
+        check ("Preset Voix : bande dynamique de-esser activee (6.5 kHz, plage -6)",
+               stateValue (*r.p, "b3_dynon") > 0.5 && std::abs (stateValue (*r.p, "b3_freq") - 6500.0) < 0.5 && std::abs (stateValue (*r.p, "b3_dyn") + 6.0) < 1e-3);
+
+        r.p->setCurrentProgram (0);   // Initialiser
+        r.settle();
+        const int n = 24000;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        Random rnd (9);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) { const float v = rnd.nextFloat() - 0.5f; io.setSample (c, i, v); ref.setSample (c, i, v); }
+        r.run (io);
+        float maxDiff = 0;
+        for (int c = 0; c < 2; ++c) for (int i = n / 2; i < n; ++i) maxDiff = jmax (maxDiff, std::abs (io.getSample (c, i) - ref.getSample (c, i)));
+        check ("Initialiser : toutes les bandes retirees, sortie identique a l'entree", maxDiff == 0.0f, "ecart " + String (maxDiff));
+    }
+    {
+        // Switching presets while playing must not click (bands crossfade)
+        Rig r (48000, 256);
+        r.p->setCurrentProgram (5);   // Bus
+        r.settle (0.3);
+        const double k = clickTest (r, [&] { r.p->setCurrentProgram (6); });   // -> Mastering
+        check ("Changement de preset pendant la lecture (Bus -> Mastering) : pas de clic", k < 1.5, String (k, 2));
+    }
+    {
+        const File dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("PrismEQ-preset-test");
+        dir.deleteRecursively();
+        PresetManager pm (dir);
+        XmlElement a ("PARAMS"); a.setAttribute ("x", 1);
+        XmlElement b ("PARAMS"); b.setAttribute ("x", 2);
+        const bool saved = pm.save ("Voix chaude", a) && pm.save ("Basse ronde", b);
+        check ("Presets utilisateur : enregistrement dans un dossier", saved && pm.list().size() == 2, pm.list().joinIntoString (", "));
+        check ("Liste triee par nom", pm.list()[0] == "Basse ronde");
+        auto loaded = pm.load ("Voix chaude");
+        check ("Rechargement identique", loaded != nullptr && loaded->getIntAttribute ("x") == 1);
+        check ("Renommer", pm.rename ("Voix chaude", "Voix douce") && pm.exists ("Voix douce") && ! pm.exists ("Voix chaude"));
+        check ("Renommer vers un nom existant : refuse", ! pm.rename ("Voix douce", "Basse ronde") && pm.exists ("Voix douce"));
+        check ("Nom avec caracteres interdits nettoye", PresetManager::sanitise ("  a/b:c*  ").isNotEmpty() && ! PresetManager::sanitise ("a/b:c*").containsAnyOf ("/:*"),
+               PresetManager::sanitise ("  a/b:c*  "));
+        check ("Supprimer (vers la corbeille)", pm.remove ("Basse ronde") && ! pm.exists ("Basse ronde") && pm.list().size() == 1);
+        dir.deleteRecursively();
+    }
+}
+
+// --- Copy / paste of bands (text format exchanged through the system clipboard) ---
+void testClipboard()
+{
+    section ("Copier / coller de bandes entre instances");
+    bandclip::Band a { { "type", (float) eq::Bell }, { "freq", 1234.5f }, { "gain", -3.25f }, { "q", 2.5f }, { "stereo", 3.0f },
+                       { "dynon", 1.0f }, { "dyn", -6.0f }, { "thr", -24.0f }, { "atk", 3.5f }, { "rel", 150.0f } };
+    bandclip::Band b { { "type", (float) eq::LowCut }, { "freq", 45.0f }, { "slope", 5.0f } };
+    const auto text = bandclip::toText ({ a, b });
+    const auto back = bandclip::fromText (text);
+    check ("2 bandes -> texte -> 2 bandes identiques", back.size() == 2 && back[0] == a && back[1] == b, text.substring (0, 80) + "...");
+    check ("Texte etranger dans le presse-papiers : ignore", bandclip::fromText ("Bonjour").empty() && bandclip::fromText ("<other/>").empty());
+    check ("Bande incomplete (sans type) : ignoree",
+           bandclip::fromText ("<PrismEQBands version=\"1\"><BAND freq=\"100\"/><BAND type=\"0\" freq=\"200\"/></PrismEQBands>").size() == 1);
+}
+
+// --- Auto gain (pink noise loudness kept constant) and phase invert ---
+void testAutoGainInvert()
+{
+    section ("Gain automatique et inversion de phase");
+    // Broadband level change (dB) of pink noise through the plugin
+    auto pinkChange = [] (int type, float freq, float gain, bool autoGain)
+    {
+        Rig r (48000, 512);
+        r.band (0, type, freq, gain, 1.0f);
+        r.param ("Gain auto")->setValueNotifyingHost (autoGain ? 1.0f : 0.0f);
+        r.settle (0.1);
+        MessageManager::getInstance()->runDispatchLoopUntil (200);   // lets the plugin update its auto gain
+        r.settle (0.2);
+        const int n = 48000 * 3;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        Random rnd (11);
+        double b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        // audible band only: the generator also has energy below 20 Hz, which auto gain
+        // deliberately ignores (it is computed over 20 Hz - 20 kHz)
+        const auto hp = eq::design (eq::LowCut, 20.0, 0.0, 0.7071, 3, 48000.0);
+        double hz[eq::maxSections][2] {};
+        for (int i = 0; i < n; ++i)
+        {
+            const double w = rnd.nextDouble() * 2.0 - 1.0;   // Paul Kellet's pink filter
+            b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
+            b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+            const float pink = (float) eq::run (hp, hz, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.05);
+            b6 = w * 0.115926;
+            for (int c = 0; c < 2; ++c) { io.setSample (c, i, pink); ref.setSample (c, i, pink); }
+        }
+        r.run (io);
+        return 20.0 * std::log10 (io.getRMSLevel (0, n / 3, 2 * n / 3) / ref.getRMSLevel (0, n / 3, 2 * n / 3));
+    };
+    const double boostOff = pinkChange (eq::Bell, 1000, 6, false), boostOn = pinkChange (eq::Bell, 1000, 6, true);
+    check ("Cloche +6 dB sans gain auto : le bruit rose monte", boostOff > 0.8, db (boostOff));
+    check ("Cloche +6 dB avec gain auto : volume global inchange (< 0.3 dB)", std::abs (boostOn) < 0.3, db (boostOn));
+    const double shelfOn = pinkChange (eq::HighShelf, 3000, -6, true), cutOn = pinkChange (eq::LowCut, 200, 0, true);
+    check ("Shelf aigu -6 dB avec gain auto : volume global inchange (< 0.5 dB)", std::abs (shelfOn) < 0.5, db (shelfOn));
+    check ("Coupe-bas 200 Hz avec gain auto : volume global inchange (< 0.5 dB)", std::abs (cutOn) < 0.5, db (cutOn));
+
+    {
+        Rig r (48000, 512);
+        r.param ("Phase inversee")->setValueNotifyingHost (1.0f);
+        r.settle (0.2);
+        const int n = 24000;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        Random rnd (5);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) { const float v = rnd.nextFloat() - 0.5f; io.setSample (c, i, v); ref.setSample (c, i, v); }
+        r.run (io);
+        float maxSum = 0;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) maxSum = jmax (maxSum, std::abs (io.getSample (c, i) + ref.getSample (c, i)));
+        check ("Phase inversee : sortie = -entree, exactement", maxSum == 0.0f, "ecart " + String (maxSum));
+    }
+    {
+        Rig r (48000, 256);
+        r.settle();
+        const double k = clickTest (r, [&] { r.param ("Phase inversee")->setValueNotifyingHost (1.0f); });
+        check ("Inversion de phase pendant la lecture : pas de clic", k < 1.5, String (k, 2));
+    }
+}
+
+// --- Undo / redo history (logic; the plugin feeds it from edit gestures in its window) ---
+void testUndo()
+{
+    section ("Historique Annuler / Retablir");
+    UndoHistory h (3, 400.0);
+    h.push ({ 0.0f }, 0);        // before edit 1 (value 0 -> 1)
+    h.push ({ 1.0f }, 1000);     // before edit 2 (1 -> 2)
+    auto s = h.undo ({ 2.0f });
+    check ("Annuler revient a l'etat precedent", s == UndoHistory::Snapshot { 1.0f });
+    s = h.undo (s);
+    check ("Annuler deux fois", s == UndoHistory::Snapshot { 0.0f } && ! h.canUndo());
+    s = h.redo (s);
+    check ("Retablir", s == UndoHistory::Snapshot { 1.0f } && h.canRedo());
+    h.push (s, 5000);
+    check ("Une nouvelle modification efface les Retablir", ! h.canRedo());
+
+    UndoHistory m (100, 400.0);
+    m.push ({ 0.0f }, 0); m.push ({ 0.1f }, 100); m.push ({ 0.2f }, 300);   // one gesture touching several parameters
+    auto u = m.undo ({ 0.3f });
+    check ("Modifications rapprochees (< 400 ms) = une seule etape", u == UndoHistory::Snapshot { 0.0f } && ! m.canUndo());
+
+    UndoHistory d (3, 0.0);
+    for (int i = 0; i < 10; ++i) d.push ({ (float) i }, i * 1000.0);
+    int steps = 0;
+    UndoHistory::Snapshot cur { 10.0f };
+    while (d.canUndo()) { cur = d.undo (cur); ++steps; }
+    check ("Profondeur limitee (garde les plus recentes)", steps == 3 && cur == UndoHistory::Snapshot { 7.0f }, String (steps) + " etapes, retour a " + String (cur[0]));
+}
+
 // --- Solo: tested directly on the DSP module (solo is GUI state, not a host parameter) ---
 struct SoloRig
 {
@@ -1029,6 +1200,13 @@ void testAnalyzer()
 void testEditor()
 {
     section ("Interface : ouverture / fermeture repetee pendant le traitement audio");
+    // This test opens real windows 20 times, which steals focus from whatever the user is
+    // doing (games, DAW...). It runs on GitHub (CI=true) or when PRISMEQ_GUI_TESTS=1.
+    if (SystemStats::getEnvironmentVariable ("CI", {}).isEmpty() && SystemStats::getEnvironmentVariable ("PRISMEQ_GUI_TESTS", {}) != "1")
+    {
+        std::cout << "  (saute sur ce PC : ouvre des fenetres. Lance sur GitHub, ou avec PRISMEQ_GUI_TESTS=1)" << std::endl;
+        return;
+    }
     Rig r (48000, 512);
     r.band (0, eq::Bell, 1000, 6, 1);
     r.band (1, eq::LowCut, 40, 0, 0.7071f, 3);
@@ -1117,6 +1295,10 @@ int main (int argc, char* argv[])
         testDynamic();
         testSidechain();
         testDynamicMigration();
+        testPresets();
+        testUndo();
+        testAutoGainInvert();
+        testClipboard();
     }
     catch (const std::exception& e)
     {

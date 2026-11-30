@@ -16,7 +16,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 5 | Analyseur | P0 | ✅ 👂 | 121/121 tests ; rendu et Spectrum Grab à valider à l'écran |
 | 6 | Stéréo (Stereo, L/R, M/S) | P1 | ✅ | Mesuré par le banc de test |
 | 7 | EQ dynamique | P1 | ✅ 👂 | 137/137 tests ; écoute et branchement sidechain dans Ableton à valider |
-| 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ❌ | Seule la sauvegarde de l'état dans le projet existe |
+| 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ✅ 👂 | 163/163 tests ; MIDI : via le mapping d'Ableton (voir détail) |
 | 9 | Natural Phase / Linear Phase | P2 | ❌ | Non affichés dans l'interface (conforme) |
 | 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | ❌ | |
 | 11 | Multi-instances | P3 | ❌ | |
@@ -31,9 +31,9 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | EQBand / FilterDSP | `Source/dsp/EQBand.*`, `Source/dsp/FilterDesign.h` |
 | DynamicEQ | `Source/dsp/DynamicDetector.h` |
 | StereoRouter | `Source/dsp/StereoRouter.h` |
-| SpectrumAnalyzer | `Source/dsp/AnalyzerFifo.h` (audio → GUI) + `Source/gui/SpectrumAnalyzer.*` (FFT) |
-| PluginEditor | `Source/PluginEditor.*` + `Source/gui/` (EQDisplay, BandPanel, PrismLookAndFeel, Theme) |
-| PresetManager | ❌ (étape 8) |
+| SpectrumAnalyzer | `Source/dsp/AnalyzerFifo.h` (audio → GUI) + `Source/dsp/SpectrumAnalyzer.*` (FFT, pics) |
+| PluginEditor | `Source/PluginEditor.*` + `Source/gui/` (EQDisplay, BandPanel, LevelMeter, PrismLookAndFeel, IconButton, Theme, DevSnapshot) |
+| PresetManager | `Source/PresetManager.*` (presets utilisateur + d'usine), `Source/UndoHistory.h`, `Source/BandClipboard.h` |
 | Tests | `Tests/PluginTests.cpp` (banc sur le VST3 compilé), `Tests/FilterTest.cpp` (calcul pur) |
 
 ## Détail par fonction
@@ -70,8 +70,9 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - 👂 Bouton « Agrandir » (taille de l'écran) / « Réduire » ; fenêtre redimensionnable
 - ✅ Saisie au clavier : « 1.2 kHz », « 1.2k », « 1,5 kHz », « 250 Hz », « -4.5 dB »
 - ✅ Stabilité : 20 ouvertures/fermetures de la vraie fenêtre pendant l'audio, sans crash ni solo résident
+  (lancé sur GitHub uniquement : il ouvre des fenêtres qui volent le premier plan ; en local avec `PRISMEQ_GUI_TESTS=1`)
 - 🟡 Zoom vertical : plages 3/6/12/30 dB (pas de zoom libre)
-- ❌ A/B, Undo/Redo (étape 8)
+- ✅ A/B, Undo/Redo : voir étape 8
 - ℹ️ Préférences d'affichage (clavier, aimantation) enregistrées avec le projet (propriétés de l'état, pas des paramètres)
 
 ### Stéréo (étape 6)
@@ -107,11 +108,26 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ✅ Projets v2 : une bande dynamique (plage ≠ 0) garde la dynamique active (interrupteur activé automatiquement)
 - ❌ Réglage manuel du filtre de détection (fréquence / largeur indépendantes) — non prévu pour l'instant
 
+### Workflow (étape 8)
+- ✅ 7 presets d'usine originaux (Initialiser, Voix, Basse, Kick, Synthé, Bus, Mastering), exposés à Ableton comme programmes du plugin
+- ✅ Changement de preset pendant la lecture sans clic (indice 1,12) ; « Initialiser » rend la sortie identique à l'entrée
+- ✅ Presets utilisateur dans `Documents\PrismEQ\Presets\*.prismeq` : enregistrer, charger, renommer, supprimer (vers la corbeille), noms nettoyés
+- ℹ️ Charger un preset ne change ni le bypass, ni l'analyseur, ni l'échelle, ni les préférences d'affichage
+- ✅ Undo / Redo (Ctrl+Z, Ctrl+Y / Ctrl+Maj+Z, boutons ↶ ↷) : 100 étapes, une action souris = une étape ; l'automation de l'hôte n'entre pas dans l'historique
+- 👂 A/B : bouton « A / B » pour basculer, « A→B » pour copier le réglage courant dans l'autre emplacement (non sauvegardé dans le projet)
+- ✅ Gain auto : volume global constant à 0,1 dB près sur bruit rose (Cloche +6 dB : −0,01 dB ; shelf −6 : −0,08 ; coupe-bas : +0,10)
+- ✅ Inversion de phase (« Phase Ø ») : sortie = −entrée exactement, bascule sans clic
+- ✅ Copier / coller de bandes entre instances (Ctrl+C / Ctrl+V, menus) via le presse-papiers ; collées dans les emplacements libres
+- ✅ Tous les paramètres automatisables, noms et unités en clair (Hz, dB, ms, %)
+- ℹ️ MIDI Learn : non intégré au plugin. Dans Ableton, un effet audio ne reçoit pas le MIDI directement ; le mapping MIDI d'Ableton
+  (bouton MIDI en haut à droite ou Ctrl+M, puis cliquer un paramètre de PrismEQ affiché via « Configure ») fait la même chose proprement.
+- ✅ État versionné (v4) ; migrations v1 → v4 testées
+
 ## Bugs connus
 Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
 ## À noter
-- Paramètres : 6 globaux + 24 × 15 par bande = 366 ; état version 3. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Paramètres : 8 globaux + 24 × 15 par bande = 368 (+ 1 « programme » ajouté par JUCE pour les presets d'usine) ; état version 4. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
 - Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
 
 ## Commandes
@@ -125,6 +141,8 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 - 30/11/2026 — Étape 5 : analyseur réglable (FFT, vitesse, lissage, inclinaison, échelle, plancher), gel, pics, Spectrum Grab — 121/121 tests.
 - 30/11/2026 — Étape 7 : EQ dynamique complet (on/off, attaque, relâchement, crête/RMS, sidechain externe), état v3 complet et migration — 137/137 tests.
   Corrigés en route : détecteur crête lisant 1 dB trop bas, « RMS » qui suivait les crêtes ; état sauvegardé incomplet (valeurs par défaut non écrites).
+- 30/11/2026 — Étape 8 : presets (usine + utilisateur), Undo/Redo, A/B, gain auto, inversion de phase, copier/coller de bandes, état v4 — 163/163 tests.
+  Le test d'ouverture de fenêtres ne tourne plus sur le PC (il volait le premier plan aux jeux) : GitHub uniquement.
 
 ## Outils de développement
 - `PRISMEQ_SNAPSHOT=<fichier.png>` + version Standalone : crée 4 bandes de démonstration (si le plugin est vide), enregistre une capture de la fenêtre et quitte. Sert à vérifier la mise en page sans DAW.

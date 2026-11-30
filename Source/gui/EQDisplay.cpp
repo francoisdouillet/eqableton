@@ -46,6 +46,8 @@ void EQDisplay::showViewMenu()
     m.addItem (3, u8 ("Aimanter les fréquences aux notes"), true, viewFlag ("snapNotes"));
     m.addSeparator();
     m.addItem (4, u8 ("Réglages de l'analyseur…"));
+    const auto clip = bandclip::fromText (SystemClipboard::getTextFromClipboard());
+    m.addItem (5, clip.empty() ? u8 ("Coller des bandes (Ctrl+V)") : u8 ("Coller ") + String ((int) clip.size()) + u8 (" bande(s) (Ctrl+V)"), ! clip.empty());
 
     Component::SafePointer<EQDisplay> safe (this);
     m.showMenuAsync (PopupMenu::Options(), [safe] (int r)
@@ -55,6 +57,7 @@ void EQDisplay::showViewMenu()
         if (r == 2) safe->setViewFlag ("showPiano", ! safe->viewFlag ("showPiano"));
         if (r == 3) safe->setViewFlag ("snapNotes", ! safe->viewFlag ("snapNotes"));
         if (r == 4) safe->showAnalyzerMenu();
+        if (r == 5) safe->pasteBands();
     });
 }
 
@@ -352,6 +355,44 @@ void EQDisplay::deleteSelected()
     if (primary >= 0 && ! isUsed (primary)) setPrimary (-1);
 }
 
+int EQDisplay::copySelected()
+{
+    std::vector<bandclip::Band> bands;
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        if (! selected[(size_t) b] || ! isUsed (b)) continue;
+        bandclip::Band band;
+        for (auto* f : bandclip::fields())
+            if (auto* p = proc.apvts.getParameter (PrismEQProcessor::pid (b, f)))
+                band[f] = p->convertFrom0to1 (p->getValue());
+        bands.push_back (band);
+    }
+    if (! bands.empty()) SystemClipboard::copyTextToClipboard (bandclip::toText (bands));
+    return (int) bands.size();
+}
+
+int EQDisplay::pasteBands()
+{
+    const auto bands = bandclip::fromText (SystemClipboard::getTextFromClipboard());
+    if (bands.empty()) return 0;
+    selected.fill (false);
+    int pasted = 0, first = -1;
+    for (const auto& band : bands)
+    {
+        int slot = -1;
+        for (int b = 0; b < kNumBands; ++b) if (! isUsed (b)) { slot = b; break; }
+        if (slot < 0) break;   // all 24 bands in use
+        for (const auto& [k, v] : band) setParam (slot, k.toRawUTF8(), v);
+        setParam (slot, "used", 1.0f);
+        selected[(size_t) slot] = true;
+        if (first < 0) first = slot;
+        ++pasted;
+    }
+    setPrimary (first);
+    repaint();
+    return pasted;
+}
+
 void EQDisplay::showBandMenu (int b)
 {
     const auto& p = proc.bp[(size_t) b];
@@ -371,6 +412,7 @@ void EQDisplay::showBandMenu (int b)
     m.addItem (1, p.on->load() > 0.5f ? u8 ("Désactiver (bypass)") : u8 ("Activer"));
     m.addItem (4, u8 ("Solo (écoute isolée)"), eq::BandSolo::soloable (type), proc.soloBand.load() == b);
     m.addItem (5, u8 ("Dynamique"), eq::hasGain (type), p.dynOn->load() > 0.5f);
+    m.addItem (6, nSel > 1 && selected[(size_t) b] ? u8 ("Copier les ") + String (nSel) + u8 (" bandes (Ctrl+C)") : u8 ("Copier la bande (Ctrl+C)"));
     m.addItem (2, "Supprimer");
     if (nSel > 1 && selected[(size_t) b])
         m.addItem (3, u8 ("Supprimer les ") + String (nSel) + u8 (" bandes sélectionnées"));
@@ -387,6 +429,7 @@ void EQDisplay::showBandMenu (int b)
         else if (r == 2)   self.deleteBand (b);
         else if (r == 3)   self.deleteSelected();
         else if (r == 4)   self.proc.soloBand.store (self.proc.soloBand.load() == b ? -1 : b);
+        else if (r == 6)   self.copySelected();
         else if (r == 5)
         {
             const bool turnOn = self.proc.bp[(size_t) b].dynOn->load() < 0.5f;
@@ -631,6 +674,8 @@ bool EQDisplay::keyPressed (const KeyPress& k)
         selectOnly (-1);
         return true;
     }
+    if (k == KeyPress ('c', ModifierKeys::commandModifier, 0)) return copySelected() > 0;
+    if (k == KeyPress ('v', ModifierKeys::commandModifier, 0)) return pasteBands() > 0;
     return false;
 }
 
