@@ -146,9 +146,13 @@ private:
     juce::AudioProcessorParameter* bypassParam = nullptr;
     int currentProgram = 0;
     void timerCallback() override;   // auto gain update (20 Hz, message thread)
+    // dB -> linear gain, exactly 1 at (numerically) 0 dB: hosts may send 0 dB with a tiny
+    // rounding error, which must not alter the signal at all ("no unrequested processing").
+    static float unityGain (float db) { return std::abs (db) < 1e-3f ? 1.0f : juce::Decibels::decibelsToGain (db); }
+
     float outputTarget() const
     {
-        float g = juce::Decibels::decibelsToGain (outGain->load());
+        float g = unityGain (outGain->load());
         if (autoGain->load() > 0.5f) g *= juce::Decibels::decibelsToGain (autoGainDb.load());
         return invert->load() > 0.5f ? -g : g;
     }

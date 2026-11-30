@@ -251,7 +251,7 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
     autoGainDb.store (computeAutoGainDb (bp, gainScale->load() * 0.01f, sampleRate));
     outSmooth.setCurrentAndTargetValue (outputTarget());
     inSmooth.reset (sampleRate, 0.05);
-    inSmooth.setCurrentAndTargetValue (Decibels::decibelsToGain (inGain->load()));
+    inSmooth.setCurrentAndTargetValue (unityGain (inGain->load()));
     bypassMix.reset (sampleRate, eq::EQBand::kFadeSeconds);
     bypassMix.setCurrentAndTargetValue (bypass->load() > 0.5f ? 1.0f : 0.0f);
 }
@@ -365,7 +365,7 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
     }
 
     // Input gain
-    inSmooth.setTargetValue (Decibels::decibelsToGain (inGain->load()));
+    inSmooth.setTargetValue (unityGain (inGain->load()));
     if (inSmooth.isSmoothing() || std::abs (inSmooth.getCurrentValue() - 1.0f) > 1e-6f)
         inSmooth.applyGain (buffer, n);
 
