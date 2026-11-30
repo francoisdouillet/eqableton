@@ -1,6 +1,6 @@
 // Quick sanity check of the filter design: prints magnitude at key frequencies
 // and runs an impulse through the 96 dB/oct cascade to check stability.
-#include "../Source/FilterDesign.h"
+#include "../Source/dsp/FilterDesign.h"
 #include <cstdio>
 
 int main()

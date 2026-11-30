@@ -3,105 +3,23 @@
 
 using namespace juce;
 
-namespace
-{
-NormalisableRange<float> logRange (float lo, float hi)
-{
-    return { lo, hi,
-             [] (float s, float e, float n) { return s * std::pow (e / s, n); },
-             [] (float s, float e, float v) { return std::log (v / s) / std::log (e / s); },
-             [] (float s, float e, float v) { return jlimit (s, e, v); } };
-}
-
-String freqText (float v, int)
-{
-    return v < 1000.0f ? String (v, v < 100.0f ? 1 : 0) + " Hz" : String (v / 1000.0f, v < 10000.0f ? 2 : 1) + " kHz";
-}
-String dbText (float v, int)  { return (v > 0.0f ? "+" : "") + String (v, 1) + " dB"; }
-String qText (float v, int)   { return String (v, v < 10.0f ? 2 : 1); }
-String pctText (float v, int) { return String (roundToInt (v)) + " %"; }
-} // namespace
-
-const StringArray& PrismEQProcessor::typeNames()
-{
-    static const StringArray t { String::fromUTF8 ("Cloche"), String::fromUTF8 ("Shelf grave"), String::fromUTF8 ("Coupe-bas"),
-                                 String::fromUTF8 ("Shelf aigu"), String::fromUTF8 ("Coupe-haut"), String::fromUTF8 ("Notch"),
-                                 String::fromUTF8 ("Passe-bande"), String::fromUTF8 ("Tilt") };
-    return t;
-}
-const StringArray& PrismEQProcessor::slopeNames()
-{
-    static const StringArray t { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct", "72 dB/oct", "96 dB/oct" };
-    return t;
-}
-const StringArray& PrismEQProcessor::stereoNames()
-{
-    static const StringArray t { String::fromUTF8 ("Stéréo"), String::fromUTF8 ("Gauche"), String::fromUTF8 ("Droite"),
-                                 String::fromUTF8 ("Mid"), String::fromUTF8 ("Side") };
-    return t;
-}
-
-AudioProcessorValueTreeState::ParameterLayout PrismEQProcessor::createLayout()
-{
-    AudioProcessorValueTreeState::ParameterLayout layout;
-
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Sortie", NormalisableRange<float> (-24.0f, 24.0f, 0.01f), 0.0f,
-                                                       AudioParameterFloatAttributes().withStringFromValueFunction (dbText)));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "scale", 1 }, "Echelle de gain", NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f,
-                                                       AudioParameterFloatAttributes().withStringFromValueFunction (pctText)));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "analyzer", 1 }, "Analyseur", StringArray { "Off", "Pre", "Post", "Pre + Post" }, 3));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "range", 1 }, "Echelle affichage", StringArray { "3 dB", "6 dB", "12 dB", "30 dB" }, 2));
-
-    for (int b = 0; b < kNumBands; ++b)
-    {
-        const String n = "Bande " + String (b + 1) + " ";
-        auto g = std::make_unique<AudioProcessorParameterGroup> ("band" + String (b), "Bande " + String (b + 1), "|");
-        const float defFreq = 30.0f * std::pow (500.0f, (float) b / (float) (kNumBands - 1));
-
-        g->addChild (std::make_unique<AudioParameterBool> (ParameterID { pid (b, "used"), 1 }, n + "Existe", false));
-        g->addChild (std::make_unique<AudioParameterBool> (ParameterID { pid (b, "on"), 1 }, n + "On", true));
-        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { pid (b, "type"), 1 }, n + "Type", typeNames(), 0));
-        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { pid (b, "freq"), 1 }, n + "Frequence", logRange (10.0f, 30000.0f), defFreq,
-                                                            AudioParameterFloatAttributes().withStringFromValueFunction (freqText)));
-        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { pid (b, "gain"), 1 }, n + "Gain", NormalisableRange<float> (-30.0f, 30.0f, 0.01f), 0.0f,
-                                                            AudioParameterFloatAttributes().withStringFromValueFunction (dbText)));
-        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { pid (b, "q"), 1 }, n + "Q", logRange (0.025f, 40.0f), 1.0f,
-                                                            AudioParameterFloatAttributes().withStringFromValueFunction (qText)));
-        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { pid (b, "slope"), 1 }, n + "Pente", slopeNames(), 1));
-        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { pid (b, "stereo"), 1 }, n + "Stereo", stereoNames(), 0));
-        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { pid (b, "dyn"), 1 }, n + "Plage dynamique", NormalisableRange<float> (-30.0f, 30.0f, 0.01f), 0.0f,
-                                                            AudioParameterFloatAttributes().withStringFromValueFunction (dbText)));
-        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { pid (b, "thr"), 1 }, n + "Seuil", NormalisableRange<float> (-80.0f, 0.0f, 0.1f), -30.0f,
-                                                            AudioParameterFloatAttributes().withStringFromValueFunction (dbText)));
-        layout.add (std::move (g));
-    }
-    return layout;
-}
-
 PrismEQProcessor::PrismEQProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "PARAMS", createLayout())
+      apvts (*this, nullptr, "PARAMS", params::createLayout())
 {
     for (int b = 0; b < kNumBands; ++b)
     {
-        auto& p = bp[(size_t) b];
-        p.used   = apvts.getRawParameterValue (pid (b, "used"));
-        p.on     = apvts.getRawParameterValue (pid (b, "on"));
-        p.type   = apvts.getRawParameterValue (pid (b, "type"));
-        p.freq   = apvts.getRawParameterValue (pid (b, "freq"));
-        p.gain   = apvts.getRawParameterValue (pid (b, "gain"));
-        p.q      = apvts.getRawParameterValue (pid (b, "q"));
-        p.slope  = apvts.getRawParameterValue (pid (b, "slope"));
-        p.stereo = apvts.getRawParameterValue (pid (b, "stereo"));
-        p.dyn    = apvts.getRawParameterValue (pid (b, "dyn"));
-        p.thr    = apvts.getRawParameterValue (pid (b, "thr"));
+        bp[(size_t) b].attach (apvts, b);
         dynGainDb[(size_t) b].store (0.0f);
     }
     outGain      = apvts.getRawParameterValue ("output");
+    inGain       = apvts.getRawParameterValue ("input");
+    bypass       = apvts.getRawParameterValue ("bypass");
     gainScale    = apvts.getRawParameterValue ("scale");
     analyzerMode = apvts.getRawParameterValue ("analyzer");
     displayRange = apvts.getRawParameterValue ("range");
+    bypassParam  = apvts.getParameter ("bypass");
 }
 
 bool PrismEQProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -116,11 +34,14 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
 {
     sr = sampleRate;
     currentSampleRate.store (sampleRate);
-    atkCoef = std::exp (-1.0 / (0.005 * sr));
-    relCoef = std::exp (-1.0 / (0.080 * sr));
-    for (auto& s : bands) { s.reset(); s.active = false; }
+    for (auto& b : bands) b.prepare (sr);
+    dry.setSize (2, kMaxChunk);
     outSmooth.reset (sampleRate, 0.05);
     outSmooth.setCurrentAndTargetValue (Decibels::decibelsToGain (outGain->load()));
+    inSmooth.reset (sampleRate, 0.05);
+    inSmooth.setCurrentAndTargetValue (Decibels::decibelsToGain (inGain->load()));
+    bypassMix.reset (sampleRate, eq::EQBand::kFadeSeconds);
+    bypassMix.setCurrentAndTargetValue (bypass->load() > 0.5f ? 1.0f : 0.0f);
 }
 
 void PrismEQProcessor::pushAnalyzer (AnalyzerFifo& f, const float* L, const float* R, int n)
@@ -135,129 +56,10 @@ void PrismEQProcessor::pushAnalyzer (AnalyzerFifo& f, const float* L, const floa
     }
 }
 
-void PrismEQProcessor::processBand (int b, float* l, float* r, int len, float scale, double a)
-{
-    auto& p = bp[(size_t) b];
-    auto& st = bands[(size_t) b];
+void PrismEQProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)          { process (buffer, false); }
+void PrismEQProcessor::processBlockBypassed (AudioBuffer<float>& buffer, MidiBuffer&)  { process (buffer, true); }
 
-    if (p.used->load() < 0.5f || p.on->load() < 0.5f)
-    {
-        if (st.active) { st.active = false; dynGainDb[(size_t) b].store (0.0f); }
-        return;
-    }
-
-    const int type = (int) p.type->load(), slope = (int) p.slope->load(), mode = (int) p.stereo->load();
-    const double tf = p.freq->load(), tg = p.gain->load() * scale, tq = p.q->load();
-    bool redesign = false;
-
-    if (! st.active || type != st.type || slope != st.slope || mode != st.mode)
-    {
-        st.reset();
-        st.freq = tf; st.gain = tg; st.q = tq;
-        st.type = type; st.slope = slope; st.mode = mode;
-        st.active = true;
-        redesign = true;
-    }
-    else
-    {
-        if (std::abs (std::log (tf / st.freq)) > 1e-5) { st.freq *= std::pow (tf / st.freq, a); redesign = true; }
-        if (std::abs (tg - st.gain) > 1e-4)             { st.gain += (tg - st.gain) * a;        redesign = true; }
-        if (std::abs (std::log (tq / st.q)) > 1e-5)     { st.q *= std::pow (tq / st.q, a);       redesign = true; }
-    }
-
-    const bool stereo = r != nullptr;
-    auto detIn = [mode, stereo] (float lv, float rv) -> double
-    {
-        if (! stereo) return lv;
-        switch (mode)
-        {
-            case eq::LeftOnly:  return lv;
-            case eq::RightOnly: return rv;
-            case eq::SideOnly:  return 0.5 * (lv - rv);
-            default:            return 0.5 * (lv + rv);
-        }
-    };
-
-    // ---- dynamic EQ ----
-    double dyn = 0.0;
-    const double range = p.dyn->load() * scale;
-    if (eq::hasGain (type) && std::abs (range) > 0.05)
-    {
-        const auto det = eq::design (eq::BandPass, st.freq, 0.0, type == eq::Bell ? st.q : 0.7, 0, sr).s[0];
-        for (int i = 0; i < len; ++i)
-        {
-            const double x = detIn (l[i], stereo ? r[i] : l[i]);
-            const double y = det.b0 * x + st.dz[0];
-            st.dz[0] = det.b1 * x - det.a1 * y + st.dz[1];
-            st.dz[1] = det.b2 * x - det.a2 * y;
-            const double ay = std::abs (y);
-            st.env = ay > st.env ? atkCoef * st.env + (1.0 - atkCoef) * ay
-                                 : relCoef * st.env + (1.0 - relCoef) * ay;
-        }
-        const double envDb = 20.0 * std::log10 (st.env + 1e-9);
-        const double over = std::max (0.0, envDb - (double) p.thr->load());
-        dyn = std::copysign (std::min (std::abs (range), over), range);
-    }
-    else
-    {
-        st.env = 0.0;
-        st.dz[0] = st.dz[1] = 0.0;
-    }
-
-    if (std::abs (dyn - st.designedDyn) > 1e-3) redesign = true;
-    dynGainDb[(size_t) b].store ((float) dyn);
-
-    if (redesign)
-    {
-        st.cas = eq::design (type, st.freq, st.gain + dyn, st.q, slope, sr);
-        st.designedDyn = dyn;
-    }
-
-    // ---- filtering ----
-    const auto& c = st.cas;
-    auto* z0 = st.z[0];
-    auto* z1 = st.z[1];
-
-    if (! stereo)
-    {
-        if (mode == eq::RightOnly || mode == eq::SideOnly) return;
-        for (int i = 0; i < len; ++i) l[i] = (float) eq::run (c, z0, l[i]);
-        return;
-    }
-
-    switch (mode)
-    {
-        case eq::LeftOnly:
-            for (int i = 0; i < len; ++i) l[i] = (float) eq::run (c, z0, l[i]);
-            break;
-        case eq::RightOnly:
-            for (int i = 0; i < len; ++i) r[i] = (float) eq::run (c, z1, r[i]);
-            break;
-        case eq::MidOnly:
-            for (int i = 0; i < len; ++i)
-            {
-                const double m = eq::run (c, z0, 0.5 * (l[i] + r[i])), s = 0.5 * (l[i] - r[i]);
-                l[i] = (float) (m + s); r[i] = (float) (m - s);
-            }
-            break;
-        case eq::SideOnly:
-            for (int i = 0; i < len; ++i)
-            {
-                const double m = 0.5 * (l[i] + r[i]), s = eq::run (c, z1, 0.5 * (l[i] - r[i]));
-                l[i] = (float) (m + s); r[i] = (float) (m - s);
-            }
-            break;
-        default:
-            for (int i = 0; i < len; ++i)
-            {
-                l[i] = (float) eq::run (c, z0, l[i]);
-                r[i] = (float) eq::run (c, z1, r[i]);
-            }
-            break;
-    }
-}
-
-void PrismEQProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
+void PrismEQProcessor::process (AudioBuffer<float>& buffer, bool forceBypass)
 {
     ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
@@ -267,12 +69,42 @@ void PrismEQProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     const int nch = jmin (2, buffer.getNumChannels());
     if (nch == 0 || n == 0) return;
 
+    // Split large host blocks so the preallocated dry buffer is always big enough
+    for (int start = 0; start < n; start += kMaxChunk)
+    {
+        AudioBuffer<float> view (buffer.getArrayOfWritePointers(), nch, start, jmin (kMaxChunk, n - start));
+        processChunk (view, forceBypass);
+    }
+}
+
+void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, bool forceBypass)
+{
+    const int n = buffer.getNumSamples();
+    const int nch = buffer.getNumChannels();
     float* L = buffer.getWritePointer (0);
     float* R = nch > 1 ? buffer.getWritePointer (1) : nullptr;
+
+    // A NaN/Inf from upstream would poison the filter states forever: replace it by silence.
+    for (int ch = 0; ch < nch; ++ch)
+    {
+        float* d = buffer.getWritePointer (ch);
+        for (int i = 0; i < n; ++i)
+            if (! std::isfinite (d[i])) d[i] = 0.0f;
+    }
+
+    // Keep the untouched input for the bypass crossfade
+    for (int ch = 0; ch < nch; ++ch)
+        dry.copyFrom (ch, 0, buffer, ch, 0, n);
+
+    // Input gain
+    inSmooth.setTargetValue (Decibels::decibelsToGain (inGain->load()));
+    if (inSmooth.isSmoothing() || std::abs (inSmooth.getCurrentValue() - 1.0f) > 1e-6f)
+        inSmooth.applyGain (buffer, n);
 
     const bool analyze = analyzerActive.load();
     if (analyze) pushAnalyzer (preFifo, L, R, n);
 
+    // ---- EQ bands (always run, even when bypassed, so un-bypassing is seamless) ----
     const float scale = gainScale->load() * 0.01f;
     const double smoothA = 1.0 - std::exp (-(double) kSub / (sr * 0.015));
 
@@ -280,12 +112,48 @@ void PrismEQProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     {
         const int len = jmin (kSub, n - start);
         for (int b = 0; b < kNumBands; ++b)
-            processBand (b, L + start, R != nullptr ? R + start : nullptr, len, scale, smoothA);
+        {
+            const auto& p = bp[(size_t) b];
+            eq::BandSettings s;
+            s.active = p.used->load() > 0.5f && p.on->load() > 0.5f;
+            s.type   = (int) p.type->load();
+            s.slope  = (int) p.slope->load();
+            s.mode   = (int) p.stereo->load();
+            s.freq   = p.freq->load();
+            s.gainDb = p.gain->load() * scale;
+            s.q      = p.q->load();
+            s.dynRangeDb     = p.dyn->load() * scale;
+            s.dynThresholdDb = p.thr->load();
+            bands[(size_t) b].process (s, L + start, R != nullptr ? R + start : nullptr, len, smoothA);
+        }
     }
+    for (int b = 0; b < kNumBands; ++b)
+        dynGainDb[(size_t) b].store ((float) bands[(size_t) b].currentDynamicDb());
 
+    // Output gain
     outSmooth.setTargetValue (Decibels::decibelsToGain (outGain->load()));
     if (outSmooth.isSmoothing() || std::abs (outSmooth.getCurrentValue() - 1.0f) > 1e-6f)
         outSmooth.applyGain (buffer, n);
+
+    // ---- global bypass: linear crossfade processed -> dry ----
+    bypassMix.setTargetValue (forceBypass || bypass->load() > 0.5f ? 1.0f : 0.0f);
+    if (bypassMix.isSmoothing())
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const float m = bypassMix.getNextValue();
+            for (int ch = 0; ch < nch; ++ch)
+            {
+                float* d = buffer.getWritePointer (ch);
+                d[i] += (dry.getSample (ch, i) - d[i]) * m;
+            }
+        }
+    }
+    else if (bypassMix.getCurrentValue() > 0.5f)
+    {
+        for (int ch = 0; ch < nch; ++ch)
+            buffer.copyFrom (ch, 0, dry, ch, 0, n);   // fully bypassed: bit-exact input
+    }
 
     if (analyze) pushAnalyzer (postFifo, L, R, n);
 }
@@ -293,15 +161,29 @@ void PrismEQProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
 void PrismEQProcessor::getStateInformation (MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    state.setProperty ("stateVersion", kStateVersion, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
 void PrismEQProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    if (auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (ValueTree::fromXml (*xml));
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return;
+
+    const auto tree = ValueTree::fromXml (*xml);
+    const int version = tree.getProperty ("stateVersion", 1);   // 1.0.0 saved no version
+    ignoreUnused (version);  // no format conversion needed yet (v1 -> v2 only adds parameters)
+
+    apvts.replaceState (tree);
+
+    // Parameters missing from an older state go back to their default value
+    // instead of keeping whatever the instance had before.
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
+            if (! tree.getChildWithProperty ("id", rp->paramID).isValid())
+                rp->setValueNotifyingHost (rp->getDefaultValue());
 }
 
 AudioProcessorEditor* PrismEQProcessor::createEditor() { return new PrismEQEditor (*this); }

@@ -1,0 +1,718 @@
+// PrismEQ acceptance test bench (cahier des charges, section 13).
+//
+// Loads the REAL compiled PrismEQ.vst3 like a DAW does, feeds it controlled
+// signals and measures the output. Usage:
+//     PrismEQTests [path/to/PrismEQ.vst3]
+// Exit code 0 = all tests passed.
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_events/juce_events.h>
+#include <iostream>
+#include "../Source/dsp/FilterDesign.h"
+
+using namespace juce;
+
+namespace
+{
+String gPluginPath;
+int gPass = 0, gFail = 0;
+
+void check (const String& name, bool ok, const String& detail = {})
+{
+    (ok ? gPass : gFail)++;
+    std::cout << (ok ? "  [PASS] " : "  [FAIL] ") << name << (detail.isNotEmpty() ? "  ->  " + detail : String()) << std::endl;
+}
+
+void section (const String& s) { std::cout << "\n== " << s << " ==" << std::endl; }
+
+String db (double v) { return String (v, 2) + " dB"; }
+
+AudioPluginFormatManager& formats()
+{
+    static AudioPluginFormatManager fm;
+    static bool init = false;
+    if (! init) { fm.addDefaultFormats(); init = true; }
+    return fm;
+}
+
+// ---------------------------------------------------------------------------
+// One hosted plugin instance + helpers to set parameters in plain units.
+struct Rig
+{
+    std::unique_ptr<AudioPluginInstance> p;
+    double sr;
+    int bs, nch = 2;
+    bool layoutOk = true;
+
+    Rig (double sampleRate, int blockSize, bool mono = false) : sr (sampleRate), bs (blockSize)
+    {
+        OwnedArray<PluginDescription> types;
+        for (auto* f : formats().getFormats())
+            if (f->getName() == "VST3")
+                f->findAllTypesForFile (types, gPluginPath);
+        if (types.isEmpty()) throw std::runtime_error ("VST3 not found: " + gPluginPath.toStdString());
+
+        String err;
+        p = formats().createPluginInstance (*types[0], sr, bs, err);
+        if (p == nullptr) throw std::runtime_error ("Load failed: " + err.toStdString());
+
+        if (mono)
+        {
+            auto l = p->getBusesLayout();
+            l.inputBuses.getReference (0) = AudioChannelSet::mono();
+            l.outputBuses.getReference (0) = AudioChannelSet::mono();
+            layoutOk = p->setBusesLayout (l);
+        }
+        p->prepareToPlay (sr, bs);
+        nch = p->getTotalNumOutputChannels();
+    }
+    ~Rig() { if (p) p->releaseResources(); }
+
+    AudioProcessorParameter* param (const String& name)
+    {
+        for (auto* q : p->getParameters())
+            if (q->getName (128) == name) return q;
+        throw std::runtime_error ("Parameter not found: " + name.toStdString());
+    }
+
+    static float toNorm (const String& what, float v)
+    {
+        if (what == "Frequence")       return std::log (v / 10.0f) / std::log (3000.0f);
+        if (what == "Q")               return std::log (v / 0.025f) / std::log (1600.0f);
+        if (what == "Gain" || what == "Plage dynamique") return (v + 30.0f) / 60.0f;
+        if (what == "Seuil")           return (v + 80.0f) / 80.0f;
+        if (what == "Entree")          return (v + 24.0f) / 48.0f;
+        if (what == "Type")            return v / (float) (eq::NumTypes - 1);
+        if (what == "Pente")           return v / 7.0f;
+        if (what == "Stereo")          return v / 4.0f;
+        return v; // bools
+    }
+
+    void set (int band, const String& what, float plain)
+    {
+        param ("Bande " + String (band + 1) + " " + what)->setValueNotifyingHost (toNorm (what, plain));
+    }
+
+    float get (int band, const String& what) { return param ("Bande " + String (band + 1) + " " + what)->getValue(); }
+
+    // Convenience: create a band in one call
+    void band (int b, int type, float freq, float gain, float q, int slope = 1, int stereo = 0)
+    {
+        set (b, "Type", (float) type); set (b, "Frequence", freq); set (b, "Gain", gain);
+        set (b, "Q", q); set (b, "Pente", (float) slope); set (b, "Stereo", (float) stereo);
+        set (b, "On", 1.0f); set (b, "Existe", 1.0f);
+    }
+
+    // Process a whole buffer through the plugin in host-sized blocks
+    void run (AudioBuffer<float>& io)
+    {
+        MidiBuffer midi;
+        const int total = io.getNumSamples();
+        for (int s = 0; s < total; s += bs)
+        {
+            const int len = jmin (bs, total - s);
+            AudioBuffer<float> view (io.getArrayOfWritePointers(), io.getNumChannels(), s, len);
+            p->processBlock (view, midi);
+        }
+    }
+
+    // Sine through the plugin; returns per-channel gain (dB) over the last 40 %.
+    std::vector<double> sineGain (double freq, float ampL = 0.25f, float ampR = 0.25f, double seconds = 1.0)
+    {
+        const int n = (int) (sr * seconds);
+        AudioBuffer<float> io (nch, n), ref (nch, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const float s = (float) std::sin (2.0 * MathConstants<double>::pi * freq * i / sr);
+            for (int c = 0; c < nch; ++c)
+            {
+                const float v = s * (c == 0 ? ampL : ampR);
+                io.setSample (c, i, v);
+                ref.setSample (c, i, v);
+            }
+        }
+        run (io);
+        std::vector<double> g;
+        const int start = (int) (n * 0.6);
+        for (int c = 0; c < nch; ++c)
+        {
+            const double out = io.getRMSLevel (c, start, n - start), in = ref.getRMSLevel (c, start, n - start);
+            g.push_back (20.0 * std::log10 (jmax (out, 1e-12) / jmax (in, 1e-12)));
+        }
+        return g;
+    }
+
+    void settle (double seconds = 0.1) { sineGain (1000.0, 0.0f, 0.0f, seconds); }
+};
+
+// The plugin's own saved state (PARAMS xml), extracted from the host's VST3 envelope.
+std::unique_ptr<XmlElement> pluginStateXml (AudioPluginInstance& p)
+{
+    MemoryBlock host, inner;
+    p.getStateInformation (host);
+    auto outer = AudioProcessor::getXmlFromBinary (host.getData(), (int) host.getSize());
+    if (outer == nullptr || outer->getChildByName ("IComponent") == nullptr) return {};
+    inner.fromBase64Encoding (outer->getChildByName ("IComponent")->getAllSubText());
+    return AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
+}
+
+double stateValue (AudioPluginInstance& p, const char* id)
+{
+    auto x = pluginStateXml (p);
+    auto* e = x != nullptr ? x->getChildByAttribute ("id", id) : nullptr;
+    return e != nullptr ? e->getDoubleAttribute ("value", -999.0) : -999.0;
+}
+
+double model (std::initializer_list<eq::Cascade> cs, double f, double sr)
+{
+    double s = 0;
+    for (auto& c : cs) s += eq::magnitudeDb (c, f, sr);
+    return s;
+}
+
+// Click detector. For a sine of amplitude A and angular step w, the second
+// difference |y[n+1] - 2y[n] + y[n-1]| never exceeds A * w^2, even while A changes
+// smoothly. A discontinuity (click) produces a second difference far above that.
+// Returns max second difference / (peak amplitude * w^2): ~1 = smooth, >> 1 = click.
+double clickRatio (const AudioBuffer<float>& b, int ch, int from, int to, double w)
+{
+    double d2 = 0, peak = 1e-9;
+    for (int i = jmax (1, from); i < jmin (to, b.getNumSamples() - 1); ++i)
+    {
+        d2 = jmax (d2, (double) std::abs (b.getSample (ch, i + 1) - 2.0f * b.getSample (ch, i) + b.getSample (ch, i - 1)));
+        peak = jmax (peak, (double) std::abs (b.getSample (ch, i)));
+    }
+    return d2 / (peak * w * w);
+}
+
+// Run a 1 kHz sine, apply `change` at 0.5 s (between two blocks), return click ratio.
+template <typename Fn>
+double clickTest (Rig& r, Fn change)
+{
+    const int n = (int) r.sr, at = (n / 2 / r.bs) * r.bs;
+    AudioBuffer<float> io (r.nch, n);
+    for (int i = 0; i < n; ++i)
+        for (int c = 0; c < r.nch; ++c)
+            io.setSample (c, i, 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / r.sr));
+    MidiBuffer midi;
+    for (int s = 0; s < n; s += r.bs)
+    {
+        if (s == at) change();
+        AudioBuffer<float> view (io.getArrayOfWritePointers(), r.nch, s, jmin (r.bs, n - s));
+        r.p->processBlock (view, midi);
+    }
+    const double w = 2.0 * MathConstants<double>::pi * 1000.0 / r.sr;
+    return clickRatio (io, 0, at - (int) (r.sr * 0.01), at + (int) (r.sr * 0.05), w);
+}
+
+// ---------------------------------------------------------------------------
+void testLoad()
+{
+    section ("Chargement");
+    Rig r (48000, 512);
+    check ("Nom du plugin = PrismEQ", r.p->getName() == "PrismEQ", r.p->getName());
+    // 6 global + 24 x 10 band parameters; our own "Bypass" is the host bypass (no extra wrapper parameter)
+    const auto& ps = r.p->getParameters();
+    check ("246 parametres exposes a l'hote", ps.size() == 246, String (ps.size()));
+    auto* bypass = r.p->getBypassParameter();
+    check ("Le bypass de l'hote est le parametre Bypass de PrismEQ", bypass != nullptr && bypass->getName (64) == "Bypass",
+           bypass != nullptr ? bypass->getName (64) : String ("aucun"));
+    check ("Latence = 0 (mode zero latency)", r.p->getLatencySamples() == 0, String (r.p->getLatencySamples()));
+    check ("Stereo 2 in / 2 out", r.p->getTotalNumInputChannels() == 2 && r.nch == 2);
+}
+
+void testNeutral()
+{
+    section ("Neutralite (aucun traitement non demande)");
+    Rig r (48000, 512);
+    const int n = 48000;
+    AudioBuffer<float> io (2, n), ref (2, n);
+    Random rnd (1);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < n; ++i) { const float v = rnd.nextFloat() * 2.0f - 1.0f; io.setSample (c, i, v); ref.setSample (c, i, v); }
+    r.run (io);
+    float maxDiff = 0;
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < n; ++i) maxDiff = jmax (maxDiff, std::abs (io.getSample (c, i) - ref.getSample (c, i)));
+    check ("Sans bande : sortie identique a l'entree (bruit blanc)", maxDiff == 0.0f, "ecart max " + String (maxDiff));
+
+    r.band (0, eq::Bell, 1000, 0.0f, 1.0f);
+    r.settle();
+    const auto g = r.sineGain (1000);
+    check ("Bande Bell a 0 dB : transparente", std::abs (g[0]) < 0.001, db (g[0]));
+}
+
+void testFrequencyAndGain()
+{
+    section ("Frequence et gain (sinus 100 Hz / 1 kHz / 10 kHz, Bell +6 dB Q 1)");
+    for (double f : { 100.0, 1000.0, 10000.0 })
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, (float) f, 6.0f, 1.0f);
+        r.settle();
+        const double at = r.sineGain (f)[0], far = r.sineGain (f / 8.0)[0];
+        check ("Bell " + String (f, 0) + " Hz : +6 dB a la frequence centrale", std::abs (at - 6.0) < 0.1, db (at));
+        check ("Bell " + String (f, 0) + " Hz : ~0 dB trois octaves en dessous", std::abs (far) < 0.3, db (far));
+    }
+}
+
+void testCurveMatchesEngine()
+{
+    section ("Courbe affichee = moteur audio (Q, shelves, notch, tilt, somme)");
+    const double sr = 48000;
+    struct Case { const char* name; int type; float f, g, q; int slope; };
+    const Case cases[] = {
+        { "Bell Q 0.5 (large)",   eq::Bell,      1000, 6, 0.5f, 1 },
+        { "Bell Q 8 (etroit)",    eq::Bell,      1000, 6, 8.0f, 1 },
+        { "Low shelf +6",         eq::LowShelf,  200,  6, 0.707f, 1 },
+        { "High shelf -6",        eq::HighShelf, 5000, -6, 0.707f, 1 },
+        { "Tilt +6",              eq::TiltShelf, 1000, 6, 0.707f, 1 },
+        { "Notch Q 4",            eq::Notch,     1000, 0, 4.0f, 1 },
+        { "Band pass Q 1",        eq::BandPass,  1000, 0, 1.0f, 1 },
+    };
+    for (auto& c : cases)
+    {
+        Rig r (sr, 512);
+        r.band (0, c.type, c.f, c.g, c.q, c.slope);
+        r.settle();
+        const auto cas = eq::design (c.type, c.f, c.g, c.q, c.slope, sr);
+        double worst = 0; String where;
+        for (double f : { 60.0, 300.0, 700.0, 1200.0, 3000.0, 9000.0 })
+        {
+            const double m = r.sineGain (f)[0], e = model ({ cas }, f, sr);
+            if (e > -60.0 && std::abs (m - e) > worst) { worst = std::abs (m - e); where = String (f, 0) + " Hz: mesure " + db (m) + " / courbe " + db (e); }
+        }
+        check (String (c.name) + " : ecart mesure/courbe < 0.1 dB", worst < 0.1, "pire " + where);
+    }
+
+    // All-pass: flat magnitude, and a sine at the centre frequency comes out inverted (-180 deg)
+    {
+        Rig r (sr, 512);
+        r.band (0, eq::AllPass, 1000, 0, 1.0f);
+        r.settle();
+        double worst = 0;
+        for (double f : { 50.0, 300.0, 1000.0, 3000.0, 15000.0 }) worst = jmax (worst, std::abs (r.sineGain (f)[0]));
+        check ("Passe-tout : magnitude plate (0 dB partout)", worst < 0.01, "pire " + db (worst));
+
+        const int n = (int) sr;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c) { const float v = 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / sr); io.setSample (c, i, v); ref.setSample (c, i, v); }
+        r.run (io);
+        double xy = 0, xx = 0;
+        for (int i = n / 2; i < n; ++i) { xy += io.getSample (0, i) * ref.getSample (0, i); xx += ref.getSample (0, i) * ref.getSample (0, i); }
+        check ("Passe-tout : phase -180 deg a la frequence centrale (correlation ~ -1)", xy / xx < -0.99, "correlation " + String (xy / xx, 3));
+    }
+
+    // Q width: narrow band must be narrower than wide band
+    Rig a (sr, 512), b (sr, 512);
+    a.band (0, eq::Bell, 1000, 6, 0.5f); b.band (0, eq::Bell, 1000, 6, 8.0f);
+    a.settle(); b.settle();
+    const double wa = a.sineGain (1500)[0], wb = b.sineGain (1500)[0];
+    check ("Q : a 1.5 kHz la bande large agit plus que l'etroite", wa > wb + 2.0, "Q0.5 " + db (wa) + " / Q8 " + db (wb));
+
+    // Summation
+    Rig s (sr, 512);
+    s.band (0, eq::Bell, 200, 4, 1); s.band (1, eq::Bell, 2000, -6, 1); s.band (2, eq::HighShelf, 8000, 3, 0.707f);
+    s.settle();
+    const auto c0 = eq::design (eq::Bell, 200, 4, 1, 1, sr), c1 = eq::design (eq::Bell, 2000, -6, 1, 1, sr), c2 = eq::design (eq::HighShelf, 8000, 3, 0.707, 1, sr);
+    double worst = 0;
+    for (double f : { 100.0, 200.0, 700.0, 2000.0, 10000.0 })
+        worst = jmax (worst, std::abs (s.sineGain (f)[0] - model ({ c0, c1, c2 }, f, sr)));
+    check ("Somme de 3 bandes = somme des courbes", worst < 0.1, "pire ecart " + db (worst));
+}
+
+void testCuts()
+{
+    section ("Filtres coupe-bas / coupe-haut (pente et attenuation)");
+    struct Case { int type; float f; int slope; double testF; double expect; };
+    // Butterworth: -3 dB at cutoff, then ~slope dB per octave
+    const Case cases[] = {
+        { eq::LowCut, 100, 1, 25, -24 }, { eq::LowCut, 100, 3, 25, -48 }, { eq::LowCut, 100, 5, 50, -48 },
+        { eq::HighCut, 1000, 0, 4000, -12.3 }, { eq::HighCut, 1000, 3, 2000, -24 }, { eq::HighCut, 1000, 5, 2000, -48 },
+    };
+    for (auto& c : cases)
+    {
+        Rig r (48000, 512);
+        r.band (0, c.type, c.f, 0, 0.7071f, c.slope);
+        r.settle();
+        const double atCut = r.sineGain (c.f)[0], away = r.sineGain (c.testF)[0];
+        const double pass = r.sineGain (c.type == eq::LowCut ? c.f * 10 : c.f / 10)[0];
+        const String n = String (c.type == eq::LowCut ? "Coupe-bas " : "Coupe-haut ") + String (c.f, 0) + " Hz " + String (eq::slopeDb[c.slope]) + " dB/oct";
+        check (n + " : -3 dB a la coupure", std::abs (atCut + 3.01) < 0.1, db (atCut));
+        check (n + " : attenuation a " + String (c.testF, 0) + " Hz ~ " + db (c.expect), std::abs (away - c.expect) < 1.5, db (away));
+        check (n + " : bande passante intacte", std::abs (pass) < 0.1, db (pass));
+    }
+}
+
+void testSampleRatesAndBlocks()
+{
+    section ("Frequences d'echantillonnage et tailles de buffer");
+    for (double sr : { 44100.0, 48000.0, 88200.0, 96000.0 })
+        for (int bs : { 64, 333, 1024 })
+        {
+            Rig r (sr, bs);
+            r.band (0, eq::Bell, 1000, 6, 1); r.band (1, eq::LowCut, 40, 0, 0.7071f, 3);
+            r.settle();
+            const double g = r.sineGain (1000)[0];
+            check (String (sr / 1000.0, 1) + " kHz / buffer " + String (bs) + " : Bell +6 dB a 1 kHz", std::abs (g - 6.0) < 0.1, db (g));
+        }
+}
+
+void testStereo()
+{
+    section ("Stereo, Left/Right, Mid/Side, mono");
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1, 1, eq::LeftOnly);
+        r.settle();
+        const auto g = r.sineGain (1000);
+        check ("Bande Left : gauche +6 dB, droite inchangee", std::abs (g[0] - 6) < 0.1 && std::abs (g[1]) < 0.01, "L " + db (g[0]) + " / R " + db (g[1]));
+    }
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1, 1, eq::RightOnly);
+        r.settle();
+        const auto g = r.sineGain (1000);
+        check ("Bande Right : droite +6 dB, gauche inchangee", std::abs (g[1] - 6) < 0.1 && std::abs (g[0]) < 0.01, "L " + db (g[0]) + " / R " + db (g[1]));
+    }
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, -12, 1, 1, eq::SideOnly);
+        r.settle();
+        const auto g = r.sineGain (1000);
+        check ("Signal mono centre + bande Side -12 dB : aucun changement", std::abs (g[0]) < 0.01 && std::abs (g[1]) < 0.01, "L " + db (g[0]) + " / R " + db (g[1]));
+    }
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1, 1, eq::MidOnly);
+        r.settle();
+        const auto g = r.sineGain (1000);
+        check ("Signal mono centre + bande Mid +6 dB : +6 dB sur L et R", std::abs (g[0] - 6) < 0.1 && std::abs (g[1] - 6) < 0.1, "L " + db (g[0]) + " / R " + db (g[1]));
+    }
+    {
+        // Pure side signal (L = -R): only the Side band must act
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1, 1, eq::MidOnly);
+        r.band (1, eq::Bell, 1000, -6, 1, 1, eq::SideOnly);
+        r.settle();
+        const auto g = r.sineGain (1000, 0.25f, -0.25f);
+        check ("Signal Side pur (L=-R) : seule la bande Side agit (-6 dB)", std::abs (g[0] + 6) < 0.1 && std::abs (g[1] + 6) < 0.1, "L " + db (g[0]) + " / R " + db (g[1]));
+    }
+    {
+        Rig r (48000, 512, true);
+        check ("Configuration mono acceptee", r.layoutOk && r.nch == 1, "canaux " + String (r.nch));
+        if (r.nch == 1)
+        {
+            r.band (0, eq::Bell, 1000, 6, 1);
+            r.band (1, eq::Bell, 1000, -12, 1, 1, eq::SideOnly);
+            r.settle();
+            const double g = r.sineGain (1000)[0];
+            check ("Mono : Bell +6 dB appliquee, bande Side ignoree, pas de crash", std::abs (g - 6) < 0.1, db (g));
+        }
+    }
+}
+
+void testState()
+{
+    section ("Sauvegarde / restauration de l'etat");
+    MemoryBlock state;
+    std::vector<float> values;
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 345, 4.5f, 2.2f);
+        r.band (5, eq::HighCut, 9876, 0, 1.3f, 6, eq::SideOnly);
+        r.band (23, eq::TiltShelf, 700, -3.3f, 0.8f, 1, eq::MidOnly);
+        r.set (5, "On", 0.0f);
+        r.set (0, "Plage dynamique", -7.0f);
+        r.param ("Sortie")->setValueNotifyingHost (0.3f);
+        r.settle();
+        for (auto* q : r.p->getParameters()) values.push_back (q->getValue());
+        r.p->getStateInformation (state);
+    }
+    {
+        // Seen from the host, the VST3 state is a JUCE envelope <VST3PluginState> whose
+        // <IComponent> element holds (base64) the plugin's own state: open it.
+        auto outer = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto* comp = outer != nullptr ? outer->getChildByName ("IComponent") : nullptr;
+        MemoryBlock inner;
+        if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
+        auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
+        check ("L'etat sauvegarde porte un numero de version (2)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 2,
+               xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
+
+        // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
+        if (xml != nullptr)
+        {
+            check ("L'etat contient bien les parametres Entree et Bypass", xml->getChildByAttribute ("id", "input") != nullptr && xml->getChildByAttribute ("id", "bypass") != nullptr);
+            xml->removeAttribute ("stateVersion");
+            for (auto* id : { "input", "bypass" })
+                if (auto* e = xml->getChildByAttribute ("id", id)) xml->removeChildElement (e, true);
+            MemoryBlock oldInner;
+            AudioProcessor::copyXmlToBinary (*xml, oldInner);
+            comp->deleteAllTextElements();
+            comp->addTextElement (oldInner.toBase64Encoding());
+            MemoryBlock oldState;
+            AudioProcessor::copyXmlToBinary (*outer, oldState);
+
+            Rig r3 (48000, 512);
+            r3.param ("Entree")->setValueNotifyingHost (0.9f);
+            r3.param ("Bypass")->setValueNotifyingHost (1.0f);
+            r3.settle();   // hosted parameter changes reach the plugin with the next audio block
+            const double inBefore = stateValue (*r3.p, "input"), byBefore = stateValue (*r3.p, "bypass");
+            check ("(precondition) avant chargement : Entree +19.2 dB et Bypass actif dans le plugin",
+                   std::abs (inBefore - 19.2) < 0.05 && byBefore > 0.5, "Entree " + String (inBefore, 2) + ", Bypass " + String (byBefore, 0));
+
+            r3.p->setStateInformation (oldState.getData(), (int) oldState.getSize());
+            r3.settle();
+            // Read what the plugin itself now holds (not the host-side cache)
+            const double in = stateValue (*r3.p, "input"), by = stateValue (*r3.p, "bypass"), g0 = stateValue (*r3.p, "b0_gain");
+            check ("Ancien projet (v1.0.0) : charge, Entree/Bypass remis par defaut", std::abs (in) < 1e-4 && by < 0.5 && std::abs (g0 - 4.5) < 1e-3,
+                   "Entree " + String (in, 2) + " dB, Bypass " + String (by, 0) + ", gain bande 1 " + String (g0, 2) + " dB");
+        }
+    }
+
+    Rig r2 (48000, 512);
+    r2.p->setStateInformation (state.getData(), (int) state.getSize());
+    r2.settle();
+    int mismatches = 0; String first;
+    auto params = r2.p->getParameters();
+    for (int i = 0; i < jmin (params.size(), (int) values.size()); ++i)
+        if (std::abs (params[i]->getValue() - values[(size_t) i]) > 1e-5f)
+        {
+            if (mismatches++ == 0) first = params[i]->getName (64) + " " + String (values[(size_t) i]) + " -> " + String (params[i]->getValue());
+        }
+    check ("Les 246 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
+}
+
+void testTextEntry()
+{
+    section ("Saisie des valeurs au clavier");
+    Rig r (48000, 512);
+    auto* f = r.param ("Bande 1 Frequence");
+    const float expect = Rig::toNorm ("Frequence", 1200.0f);
+    const float got = f->getValueForText ("1.2 kHz");
+    check ("\"1.2 kHz\" -> 1200 Hz", std::abs (got - expect) < 1e-3f, "obtenu " + f->getText (got, 32));
+    for (auto [txt, hz] : { std::pair<const char*, float> { "1.2k", 1200.0f }, { "1,5 kHz", 1500.0f }, { "250 Hz", 250.0f } })
+    {
+        const float v = f->getValueForText (txt);
+        check ("\"" + String (txt) + "\" -> " + String (hz, 0) + " Hz", std::abs (v - Rig::toNorm ("Frequence", hz)) < 1e-3f, "obtenu " + f->getText (v, 32));
+    }
+    const float got2 = f->getValueForText ("440");
+    check ("\"440\" -> 440 Hz", std::abs (got2 - Rig::toNorm ("Frequence", 440.0f)) < 1e-3f, "obtenu " + f->getText (got2, 32));
+    auto* g = r.param ("Bande 1 Gain");
+    const float got3 = g->getValueForText ("-4.5 dB");
+    check ("\"-4.5 dB\" -> -4.5 dB", std::abs (got3 - Rig::toNorm ("Gain", -4.5f)) < 1e-3f, "obtenu " + g->getText (got3, 32));
+}
+
+void testNaN()
+{
+    section ("Robustesse NaN / Inf");
+    Rig r (48000, 512);
+    r.band (0, eq::Bell, 1000, 6, 1); r.band (1, eq::LowCut, 30, 0, 0.7071f, 3);
+    r.settle();
+    AudioBuffer<float> bad (2, 512);
+    for (int i = 0; i < 512; ++i)
+    {
+        bad.setSample (0, i, i == 100 ? std::numeric_limits<float>::quiet_NaN() : 0.1f);
+        bad.setSample (1, i, i == 200 ? std::numeric_limits<float>::infinity() : 0.1f);
+    }
+    r.run (bad);
+    const auto g = r.sineGain (1000, 0.25f, 0.25f, 0.5);
+    check ("Apres un NaN/Inf en entree, la sortie redevient normale", std::isfinite (g[0]) && std::isfinite (g[1]) && std::abs (g[0] - 6) < 0.1,
+           "L " + db (g[0]) + " / R " + db (g[1]));
+}
+
+void testClicks()
+{
+    section ("Absence de clics lors des changements (indice de discontinuite : ~1 = lisse, seuil 1.5)");
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 0, 1); r.settle();
+        const double k = clickTest (r, [&] { r.set (0, "Gain", 12.0f); });
+        check ("Gain 0 -> +12 dB instantane", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 300, 9, 2); r.settle();
+        const double k = clickTest (r, [&] { r.set (0, "Frequence", 3000.0f); });
+        check ("Frequence 300 Hz -> 3 kHz instantane", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 9, 1); r.settle();
+        const double k = clickTest (r, [&] { r.set (0, "Type", (float) eq::LowShelf); });
+        check ("Changement de type Bell -> Low shelf", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::LowCut, 200, 0, 0.7071f, 1); r.settle();
+        const double k = clickTest (r, [&] { r.set (0, "Pente", 5.0f); });
+        check ("Changement de pente 12 -> 48 dB/oct", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 9, 1); r.settle();
+        const double k = clickTest (r, [&] { r.set (0, "On", 0.0f); });
+        check ("Desactivation d'une bande (+9 dB)", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 9, 1); r.set (0, "On", 0.0f); r.settle();
+        const double k = clickTest (r, [&] { r.set (0, "On", 1.0f); });
+        check ("Activation d'une bande (+9 dB)", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 9, 1); r.settle();
+        const double k = clickTest (r, [&] { r.set (0, "Stereo", (float) eq::LeftOnly); });
+        check ("Changement de routage Stereo -> Left", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 9, 1); r.settle();
+        const double k = clickTest (r, [&] { r.param ("Bypass")->setValueNotifyingHost (1.0f); });
+        check ("Bypass global (+9 dB -> signal direct)", k < 1.5, String (k, 2));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 0, 1); r.settle();
+        const double k = clickTest (r, [&] { r.param ("Entree")->setValueNotifyingHost (Rig::toNorm ("Entree", 12.0f)); });
+        check ("Gain d'entree 0 -> +12 dB instantane", k < 1.5, String (k, 2));
+    }
+    {
+        // Several structural changes within a few ms: no click, and the last one wins
+        Rig r (48000, 64);
+        r.band (0, eq::Bell, 1000, 6, 1); r.settle();
+        const int n = 48000;
+        AudioBuffer<float> io (2, n);
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c) io.setSample (c, i, 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / 48000.0));
+        MidiBuffer midi;
+        for (int s = 0; s < n; s += 64)
+        {
+            if (s == 9600)  r.set (0, "Type", (float) eq::LowShelf);
+            if (s == 9728)  r.set (0, "Type", (float) eq::HighShelf);
+            if (s == 9856)  r.set (0, "Type", (float) eq::Bell);
+            if (s == 9920)  r.set (0, "Gain", -6.0f);
+            AudioBuffer<float> view (io.getArrayOfWritePointers(), 2, s, 64);
+            r.p->processBlock (view, midi);
+        }
+        const double k = clickRatio (io, 0, 9000, 14000, 2.0 * MathConstants<double>::pi * 1000.0 / 48000.0);
+        check ("3 changements de type en 6 ms : pas de clic", k < 1.5, String (k, 2));
+        const double g = r.sineGain (1000)[0];
+        check ("... et le dernier reglage est bien applique (Bell -6 dB)", std::abs (g + 6.0) < 0.1, db (g));
+    }
+}
+
+void testGlobal()
+{
+    section ("Gain d'entree, bypass global");
+    {
+        Rig r (48000, 512);
+        r.param ("Entree")->setValueNotifyingHost (Rig::toNorm ("Entree", 6.0f));
+        r.settle (0.3);
+        const double g = r.sineGain (1000)[0];
+        check ("Gain d'entree +6 dB", std::abs (g - 6.0) < 0.05, db (g));
+    }
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 9, 1);
+        r.param ("Entree")->setValueNotifyingHost (Rig::toNorm ("Entree", 6.0f));
+        r.param ("Bypass")->setValueNotifyingHost (1.0f);
+        r.settle (0.3);
+        const int n = 24000;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        Random rnd (7);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) { const float v = rnd.nextFloat() - 0.5f; io.setSample (c, i, v); ref.setSample (c, i, v); }
+        r.run (io);
+        float maxDiff = 0;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) maxDiff = jmax (maxDiff, std::abs (io.getSample (c, i) - ref.getSample (c, i)));
+        check ("Bypass actif : sortie identique a l'entree (bande +9 dB et entree +6 dB ignorees)", maxDiff == 0.0f, "ecart max " + String (maxDiff));
+
+        r.param ("Bypass")->setValueNotifyingHost (0.0f);
+        r.settle (0.1);
+        const double g = r.sineGain (1000)[0];
+        check ("Bypass desactive : traitement retabli (+6 entree +9 bande = +15 dB)", std::abs (g - 15.0) < 0.1, db (g));
+    }
+    {
+        // Host-side bypass path (hosts that call processBlockBypassed)
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 9, 1);
+        r.settle (0.3);
+        const int n = 24000;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i) { const float v = 0.2f * (float) std::sin (i * 0.05); io.setSample (c, i, v); ref.setSample (c, i, v); }
+        MidiBuffer midi;
+        for (int s = 0; s < n; s += 512)
+        {
+            AudioBuffer<float> view (io.getArrayOfWritePointers(), 2, s, jmin (512, n - s));
+            r.p->processBlockBypassed (view, midi);
+        }
+        float maxDiff = 0;
+        for (int i = n / 2; i < n; ++i) maxDiff = jmax (maxDiff, std::abs (io.getSample (0, i) - ref.getSample (0, i)));
+        check ("processBlockBypassed de l'hote : signal direct", maxDiff == 0.0f, "ecart max " + String (maxDiff));
+    }
+    {
+        // Very large host block (> internal chunk size)
+        Rig r (48000, 8192);
+        r.band (0, eq::Bell, 1000, 6, 1);
+        r.settle (0.3);
+        const double g = r.sineGain (1000)[0];
+        check ("Buffer hote de 8192 echantillons : Bell +6 dB", std::abs (g - 6.0) < 0.1, db (g));
+    }
+}
+
+void testDynamic()
+{
+    section ("EQ dynamique (seuil -20 dB, plage -12 dB, sinus 1 kHz)");
+    auto measure = [] (float ampDb)
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 0, 1);
+        r.set (0, "Plage dynamique", -12.0f);
+        r.set (0, "Seuil", -20.0f);
+        const float a = Decibels::decibelsToGain (ampDb);
+        return r.sineGain (1000, a, a, 1.0)[0];
+    };
+    const double low = measure (-40.0f), high = measure (-3.0f);
+    check ("Sous le seuil (-40 dBFS) : correction ~0 dB", std::abs (low) < 0.3, db (low));
+    check ("Au-dessus du seuil (-3 dBFS) : correction ~-12 dB", std::abs (high + 12.0) < 1.0, db (high));
+}
+} // namespace
+
+int main (int argc, char* argv[])
+{
+    ScopedJuceInitialiser_GUI juceInit;
+    gPluginPath = argc > 1 ? String (argv[1])
+                           : File::getCurrentWorkingDirectory().getChildFile ("build/PrismEQ_artefacts/Release/VST3/PrismEQ.vst3").getFullPathName();
+    std::cout << "PrismEQ - banc de test\nPlugin : " << gPluginPath << std::endl;
+
+    try
+    {
+        testLoad();
+        testNeutral();
+        testFrequencyAndGain();
+        testCurveMatchesEngine();
+        testCuts();
+        testSampleRatesAndBlocks();
+        testStereo();
+        testState();
+        testTextEntry();
+        testNaN();
+        testClicks();
+        testGlobal();
+        testDynamic();
+    }
+    catch (const std::exception& e)
+    {
+        std::cout << "\n[ERREUR FATALE] " << e.what() << std::endl;
+        return 2;
+    }
+
+    std::cout << "\n==============================\n" << gPass << " reussis, " << gFail << " echoues\n";
+    return gFail == 0 ? 0 : 1;
+}

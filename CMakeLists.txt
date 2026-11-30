@@ -39,7 +39,13 @@ juce_add_plugin(PrismEQ
 
 target_sources(PrismEQ PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/Parameters.cpp
+    Source/dsp/EQBand.cpp
+    Source/gui/PrismLookAndFeel.cpp
+    Source/gui/SpectrumAnalyzer.cpp
+    Source/gui/EQDisplay.cpp
+    Source/gui/BandPanel.cpp)
 
 target_compile_definitions(PrismEQ PUBLIC
     JUCE_WEB_BROWSER=0
@@ -58,3 +64,25 @@ target_link_libraries(PrismEQ
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------
+# Test bench: a small host that loads the compiled PrismEQ.vst3 and measures it.
+option(PRISMEQ_BUILD_TESTS "Build the PrismEQTests acceptance test host" ON)
+if (PRISMEQ_BUILD_TESTS)
+    juce_add_console_app(PrismEQTests PRODUCT_NAME "PrismEQTests")
+    target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp)
+    target_compile_definitions(PrismEQTests PRIVATE
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0)
+    if (MSVC)
+        target_compile_options(PrismEQTests PRIVATE /utf-8)
+    endif()
+    target_link_libraries(PrismEQTests
+        PRIVATE
+            juce::juce_audio_processors
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_dependencies(PrismEQTests PrismEQ_VST3)
+endif()

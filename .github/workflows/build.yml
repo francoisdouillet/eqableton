@@ -51,6 +51,15 @@ jobs:
         shell: bash
         run: cmake --build build --config Release --parallel 4
 
+      # Acceptance test bench: loads the compiled VST3 and measures it (see Tests/PluginTests.cpp)
+      - name: Test
+        shell: bash
+        run: |
+          exe=build/PrismEQTests_artefacts/Release/PrismEQTests
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" build/PrismEQ_artefacts/Release/VST3/PrismEQ.vst3 | tee test-results.txt
+          tail -n 1 test-results.txt | sed 's/^/::notice title=Tests ${{ matrix.name }}::/'
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

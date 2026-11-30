@@ -1,0 +1,93 @@
+# PrismEQ — ROADMAP
+
+Suivi du cahier des charges (v1.0, 30/11/2026). Mis à jour à chaque étape.
+
+Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ absent · 🧪 vérifié par calcul seulement · 👂 à vérifier par l'utilisateur dans Ableton
+
+## Plan de développement
+
+| # | Étape | Priorité | État | Notes |
+|---|---|---|---|---|
+| 1 | Audit | P0 | ✅ | 30/11/2026 — Windows 11, MSVC 14.44, CMake 3.31, JUCE 8.0.4, VST3 SDK 3.7.12, Ableton Live 11.3.43 Suite |
+| 2 | Squelette VST3 chargé dans Ableton | P0 | ✅ | Journal Ableton du 29/11 : « plugin processor successfully loaded » |
+| 2 bis | Outils de test (banc automatique, scripts, roadmap) | P0 | ✅ | `Tests/PluginTests.cpp`, `build.ps1`, `install.ps1` |
+| 3 | EQ statique solide | P0 | ✅ 👂 | 91/91 tests ; reste la validation d'écoute et de projet dans Ableton |
+| 4 | Interface | P0 | 🟡 | |
+| 5 | Analyseur | P0 | 🟡 | |
+| 6 | Stéréo (Stereo, L/R, M/S) | P1 | ✅ | Mesuré par le banc de test |
+| 7 | EQ dynamique | P1 | 🟡 | Attack/Release fixes, détection peak seule |
+| 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ❌ | Seule la sauvegarde de l'état dans le projet existe |
+| 9 | Natural Phase / Linear Phase | P2 | ❌ | Non affichés dans l'interface (conforme) |
+| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | ❌ | |
+| 11 | Multi-instances | P3 | ❌ | |
+| 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
+
+## Architecture (section 2.2 du cahier des charges)
+
+| Module | Fichier(s) |
+|---|---|
+| PluginProcessor | `Source/PluginProcessor.*` — blocs audio, gain entrée/sortie, bypass, état versionné |
+| Paramètres | `Source/Parameters.*` — IDs stables, plages, conversions texte ↔ valeur |
+| EQBand / FilterDSP | `Source/dsp/EQBand.*`, `Source/dsp/FilterDesign.h` |
+| DynamicEQ | `Source/dsp/DynamicDetector.h` |
+| StereoRouter | `Source/dsp/StereoRouter.h` |
+| SpectrumAnalyzer | `Source/dsp/AnalyzerFifo.h` (audio → GUI) + `Source/gui/SpectrumAnalyzer.*` (FFT) |
+| PluginEditor | `Source/PluginEditor.*` + `Source/gui/` (EQDisplay, BandPanel, PrismLookAndFeel, Theme) |
+| PresetManager | ❌ (étape 8) |
+| Tests | `Tests/PluginTests.cpp` (banc sur le VST3 compilé), `Tests/FilterTest.cpp` (calcul pur) |
+
+## Détail par fonction
+
+### EQ statique (étape 3)
+- ✅ Bell +6 dB exact à 100 Hz / 1 kHz / 10 kHz ; ~0 dB trois octaves plus bas
+- ✅ Courbe affichée = moteur audio (écart < 0,1 dB) : Bell Q 0,5 et Q 8, shelves, tilt, notch, passe-bande, somme de 3 bandes
+- ✅ Coupe-bas / coupe-haut 6 à 48 dB/oct : −3,01 dB à la coupure, pente conforme, bande passante intacte
+- ✅ Passe-tout (All Pass) : magnitude plate (0,00 dB), phase −180° à la fréquence centrale
+- ✅ 44,1 / 48 / 88,2 / 96 kHz × buffers 64 / 333 / 1024 / 8192
+- ✅ Neutralité : sans bande, sortie identique bit à bit ; bande à 0 dB transparente
+- ✅ Sans clic (indice 1,00, seuil 1,5) : gain, fréquence, type, pente, routage, activation, désactivation, 3 changements en 6 ms (le dernier est appliqué)
+- ✅ NaN / Inf en entrée : le son revient immédiatement ; filet de sécurité sur l'état des filtres
+- ✅ Gain d'entrée (lissé, sans clic)
+- ✅ Bypass global : fondu 20 ms sans clic, sortie identique bit à bit une fois bypassé ; c'est aussi le bypass de l'hôte (bouton d'activation)
+- ✅ État versionné (`stateVersion` = 2) ; un état de la v1.0.0 se charge, Entrée et Bypass reprennent leur valeur par défaut
+  (dans le chemin VST3, JUCE le garantit déjà ; le code de `setStateInformation` est un filet de sécurité pour les autres formats)
+- ✅ Sauvegarde / restauration des 246 paramètres (via le VST3 compilé)
+- 🧪 Pentes 72 et 96 dB/oct (calcul seulement)
+- 👂 Sauvegarde / réouverture d'un projet Ableton, automation, écoute
+- ❌ Pentes personnalisées / fractionnaires (architecture : `design()` prend l'ordre en paramètre, extensible)
+
+### Interface (étape 4)
+- 🧪 Graphique 10 Hz – 30 kHz, grille, courbe globale, nœuds colorés, valeurs au survol
+- 🧪 Double-clic (création), glisser (fréquence/gain), molette (Q), clic droit (menu), Maj (réglage fin)
+- ✅ Saisie au clavier : « 1.2 kHz », « 1.2k », « 1,5 kHz », « 250 Hz », « -4.5 dB »
+- 👂 Nouveaux contrôles : bouton Bypass (en haut), bouton Entrée (en bas à droite)
+- 🟡 Zoom vertical (3/6/12/30 dB) ; ❌ zoom horizontal
+- ❌ Sélection multiple, solo de bande, A/B, Undo/Redo
+
+### Stéréo (étape 6)
+- ✅ Bandes Left / Right indépendantes ; Mid / Side corrects (signal centré : Side sans effet ; signal Side pur : seule la bande Side agit)
+- ✅ Configuration mono acceptée, pas de crash, bandes Right/Side ignorées
+
+### Analyseur (étape 5)
+- 🧪 FFT 4096 Hann, pré/post, transfert lock-free, pente d'affichage 4,5 dB/oct
+- ❌ Taille FFT réglable, lissage réglable, gel, curseur fréquence/note, capture de pic, plancher réglable
+
+### EQ dynamique (étape 7)
+- ✅ Sous le seuil : 0,00 dB ; au-dessus : −12,00 dB (plage −12) — test d'acceptation du cahier des charges
+- 🧪 Mode augmentation (plage positive), indicateur visuel
+- ❌ Attack / Release réglables (fixes 5 / 80 ms), choix RMS / peak, sidechain externe
+
+## Bugs connus
+Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
+
+## À noter
+- Paramètres : 6 globaux + 24 × 10 par bande = 246. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
+
+## Commandes
+- Compiler + tester : `powershell -ExecutionPolicy Bypass -File D:\Plugins\build.ps1`
+- Installer dans Ableton (Ableton fermé) : `powershell -ExecutionPolicy Bypass -File D:\Plugins\install.ps1`
+
+## Historique
+- 29/11/2026 — v1.0.0 publiée (avant le cahier des charges).
+- 30/11/2026 — Audit validé ; étape 2 bis (banc de test) ; étape 3 (modules, 4 bugs corrigés, All Pass, entrée, bypass, état versionné) — 91/91 tests.

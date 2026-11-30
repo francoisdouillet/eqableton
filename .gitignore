@@ -5,3 +5,4 @@ dist/
 *.exe
 *.obj
 .DS_Store
+Tests/last-results.txt

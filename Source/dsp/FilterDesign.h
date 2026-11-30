@@ -8,7 +8,8 @@
 // Pure filter-design functions shared by the audio thread and the GUI.
 namespace eq
 {
-enum Type { Bell = 0, LowShelf, LowCut, HighShelf, HighCut, Notch, BandPass, TiltShelf, NumTypes };
+// Order matters: the index is saved in projects. Only ever append new types.
+enum Type { Bell = 0, LowShelf, LowCut, HighShelf, HighCut, Notch, BandPass, TiltShelf, AllPass, NumTypes };
 enum StereoMode { StereoBoth = 0, LeftOnly, RightOnly, MidOnly, SideOnly };
 
 inline bool hasGain (int t) { return t == Bell || t == LowShelf || t == HighShelf || t == TiltShelf; }
@@ -77,6 +78,8 @@ inline Cascade design (int type, double freq, double gainDb, double Q, int slope
         }
         case Notch:    c.add (1, -2 * cw, 1, 1 + alpha, -2 * cw, 1 - alpha); break;
         case BandPass: c.add (alpha, 0, -alpha, 1 + alpha, -2 * cw, 1 - alpha); break;
+        // Second-order all-pass: flat magnitude, phase goes 0 -> -360 deg, -180 deg at freq; Q sets how fast
+        case AllPass:  c.add (1 - alpha, -2 * cw, 1 + alpha, 1 + alpha, -2 * cw, 1 - alpha); break;
         case LowCut:
         case HighCut:
         {

@@ -1,0 +1,27 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+constexpr int kNumBands = 24;
+
+// Parameter IDs, names, ranges and text conversions.
+// IDs are stable: changing them would break saved Ableton projects and automation.
+namespace params
+{
+inline juce::String bandId (int band, const char* name) { return "b" + juce::String (band) + "_" + name; }
+
+const juce::StringArray& typeNames();
+const juce::StringArray& slopeNames();
+const juce::StringArray& stereoNames();
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+// Direct, lock-free pointers to the parameter values of one band.
+struct BandParams
+{
+    std::atomic<float>* used = nullptr, *on = nullptr, *type = nullptr, *freq = nullptr, *gain = nullptr,
+                      *q = nullptr, *slope = nullptr, *stereo = nullptr, *dyn = nullptr, *thr = nullptr;
+
+    void attach (juce::AudioProcessorValueTreeState& s, int band);
+};
+} // namespace params

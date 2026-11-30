@@ -1,0 +1,110 @@
+#include "Parameters.h"
+
+using namespace juce;
+
+namespace params
+{
+namespace
+{
+NormalisableRange<float> logRange (float lo, float hi)
+{
+    return { lo, hi,
+             [] (float s, float e, float n) { return s * std::pow (e / s, n); },
+             [] (float s, float e, float v) { return std::log (v / s) / std::log (e / s); },
+             [] (float s, float e, float v) { return jlimit (s, e, v); } };
+}
+
+String freqText (float v, int)
+{
+    return v < 1000.0f ? String (v, v < 100.0f ? 1 : 0) + " Hz" : String (v / 1000.0f, v < 10000.0f ? 2 : 1) + " kHz";
+}
+// Accepts "1200", "1200 Hz", "1.2k", "1.2 kHz", "1,2 khz" (French decimal comma)
+float freqFromText (const String& text)
+{
+    const auto t = text.trim().toLowerCase().replaceCharacter (',', '.');
+    const float v = t.getFloatValue();
+    return t.containsChar ('k') ? v * 1000.0f : v;
+}
+float numberFromText (const String& text) { return text.trim().replaceCharacter (',', '.').getFloatValue(); }
+
+String dbText (float v, int)  { return (v > 0.0f ? "+" : "") + String (v, 1) + " dB"; }
+String qText (float v, int)   { return String (v, v < 10.0f ? 2 : 1); }
+String pctText (float v, int) { return String (roundToInt (v)) + " %"; }
+} // namespace
+
+const StringArray& typeNames()
+{
+    static const StringArray t { String::fromUTF8 ("Cloche"), String::fromUTF8 ("Shelf grave"), String::fromUTF8 ("Coupe-bas"),
+                                 String::fromUTF8 ("Shelf aigu"), String::fromUTF8 ("Coupe-haut"), String::fromUTF8 ("Notch"),
+                                 String::fromUTF8 ("Passe-bande"), String::fromUTF8 ("Tilt"), String::fromUTF8 ("Passe-tout (phase)") };
+    return t;
+}
+
+const StringArray& slopeNames()
+{
+    static const StringArray t { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct", "72 dB/oct", "96 dB/oct" };
+    return t;
+}
+
+const StringArray& stereoNames()
+{
+    static const StringArray t { String::fromUTF8 ("Stéréo"), String::fromUTF8 ("Gauche"), String::fromUTF8 ("Droite"),
+                                 String::fromUTF8 ("Mid"), String::fromUTF8 ("Side") };
+    return t;
+}
+
+AudioProcessorValueTreeState::ParameterLayout createLayout()
+{
+    AudioProcessorValueTreeState::ParameterLayout layout;
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Sortie", NormalisableRange<float> (-24.0f, 24.0f, 0.01f), 0.0f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "scale", 1 }, "Echelle de gain", NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction (pctText).withValueFromStringFunction (numberFromText)));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "analyzer", 1 }, "Analyseur", StringArray { "Off", "Pre", "Post", "Pre + Post" }, 3));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "range", 1 }, "Echelle affichage", StringArray { "3 dB", "6 dB", "12 dB", "30 dB" }, 2));
+    // Added in state version 2
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "input", 2 }, "Entree", NormalisableRange<float> (-24.0f, 24.0f, 0.01f), 0.0f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "bypass", 2 }, "Bypass", false));
+
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        const String n = "Bande " + String (b + 1) + " ";
+        auto g = std::make_unique<AudioProcessorParameterGroup> ("band" + String (b), "Bande " + String (b + 1), "|");
+        const float defFreq = 30.0f * std::pow (500.0f, (float) b / (float) (kNumBands - 1));
+
+        g->addChild (std::make_unique<AudioParameterBool> (ParameterID { bandId (b, "used"), 1 }, n + "Existe", false));
+        g->addChild (std::make_unique<AudioParameterBool> (ParameterID { bandId (b, "on"), 1 }, n + "On", true));
+        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "type"), 1 }, n + "Type", typeNames(), 0));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "freq"), 1 }, n + "Frequence", logRange (10.0f, 30000.0f), defFreq,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (freqText).withValueFromStringFunction (freqFromText)));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "gain"), 1 }, n + "Gain", NormalisableRange<float> (-30.0f, 30.0f, 0.01f), 0.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "q"), 1 }, n + "Q", logRange (0.025f, 40.0f), 1.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (qText).withValueFromStringFunction (numberFromText)));
+        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "slope"), 1 }, n + "Pente", slopeNames(), 1));
+        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "stereo"), 1 }, n + "Stereo", stereoNames(), 0));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "dyn"), 1 }, n + "Plage dynamique", NormalisableRange<float> (-30.0f, 30.0f, 0.01f), 0.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "thr"), 1 }, n + "Seuil", NormalisableRange<float> (-80.0f, 0.0f, 0.1f), -30.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
+        layout.add (std::move (g));
+    }
+    return layout;
+}
+
+void BandParams::attach (AudioProcessorValueTreeState& s, int band)
+{
+    used   = s.getRawParameterValue (bandId (band, "used"));
+    on     = s.getRawParameterValue (bandId (band, "on"));
+    type   = s.getRawParameterValue (bandId (band, "type"));
+    freq   = s.getRawParameterValue (bandId (band, "freq"));
+    gain   = s.getRawParameterValue (bandId (band, "gain"));
+    q      = s.getRawParameterValue (bandId (band, "q"));
+    slope  = s.getRawParameterValue (bandId (band, "slope"));
+    stereo = s.getRawParameterValue (bandId (band, "stereo"));
+    dyn    = s.getRawParameterValue (bandId (band, "dyn"));
+    thr    = s.getRawParameterValue (bandId (band, "thr"));
+}
+} // namespace params

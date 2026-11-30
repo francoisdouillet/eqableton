@@ -1,0 +1,145 @@
+#include "EQBand.h"
+
+namespace eq
+{
+void EQBand::Slot::processSample (double& l, double& r, bool stereo)
+{
+    if (bypass) return;
+    if (! stereo)
+    {
+        if (mode != RightOnly && mode != SideOnly) l = run (cas, z[0], l);
+        return;
+    }
+    switch (mode)
+    {
+        case LeftOnly:  l = run (cas, z[0], l); break;
+        case RightOnly: r = run (cas, z[1], r); break;
+        case MidOnly:
+        {
+            const double m = run (cas, z[0], 0.5 * (l + r)), s = 0.5 * (l - r);
+            l = m + s; r = m - s;
+            break;
+        }
+        case SideOnly:
+        {
+            const double m = 0.5 * (l + r), s = run (cas, z[1], 0.5 * (l - r));
+            l = m + s; r = m - s;
+            break;
+        }
+        default: l = run (cas, z[0], l); r = run (cas, z[1], r); break;
+    }
+}
+
+bool EQBand::Slot::finite() const
+{
+    double sum = 0;
+    for (auto& ch : z) for (auto& sec : ch) sum += sec[0] + sec[1];
+    return std::isfinite (sum);
+}
+
+void EQBand::prepare (double sampleRate)
+{
+    sr = sampleRate;
+    fadeStep = 1.0 / (kFadeSeconds * sr);
+    detector.prepare (sr);
+    cur = Slot();
+    old = Slot();
+    fade = 1.0;
+    designedDyn = 0;
+    type = slope = -1;
+}
+
+void EQBand::process (const BandSettings& s, float* l, float* r, int len, double a)
+{
+    // ---- structural changes -> crossfade (only one at a time) ----
+    if (! fading())
+    {
+        const bool structural = ! cur.bypass && (s.type != type || s.slope != slope || s.mode != cur.mode);
+
+        if (s.active && (cur.bypass || structural))
+        {
+            // fade in a fresh filter, from silence-free identity (band switched on)
+            // or from the previous filter (type / slope / routing changed)
+            old = cur;
+            cur.clear();
+            cur.bypass = false;
+            cur.mode = s.mode;
+            type = s.type; slope = s.slope;
+            freq = s.freq; gain = s.gainDb; q = s.q;
+            detector.reset();
+            designedDyn = 0;
+            cur.cas = design (type, freq, gain, q, slope, sr);
+            startFade();
+        }
+        else if (! s.active && ! cur.bypass)
+        {
+            // band switched off or deleted: fade out to identity
+            old = cur;
+            cur = Slot();
+            designedDyn = 0;
+            startFade();
+        }
+    }
+
+    if (cur.bypass && ! fading())
+        return; // band off: nothing to do
+
+    const bool stereo = r != nullptr;
+    bool redesign = false;
+
+    if (! cur.bypass)
+    {
+        // One-pole smoothing towards the targets (log domain for frequency and Q)
+        if (std::abs (std::log (s.freq / freq)) > 1e-5) { freq *= std::pow (s.freq / freq, a); redesign = true; }
+        if (std::abs (s.gainDb - gain) > 1e-4)          { gain += (s.gainDb - gain) * a;       redesign = true; }
+        if (std::abs (std::log (s.q / q)) > 1e-5)       { q *= std::pow (s.q / q, a);           redesign = true; }
+
+        // ---- dynamic gain ----
+        double dyn = 0.0;
+        if (hasGain (type) && std::abs (s.dynRangeDb) > 0.05)
+        {
+            detector.setFilter (design (BandPass, freq, 0.0, type == Bell ? q : 0.7, 0, sr).s[0]);
+            for (int i = 0; i < len; ++i)
+                detector.push (detectorInput (cur.mode, stereo, l[i], stereo ? r[i] : l[i]));
+            dyn = detector.gainOffsetDb (s.dynRangeDb, s.dynThresholdDb);
+        }
+        else
+        {
+            detector.reset();
+        }
+
+        if (std::abs (dyn - designedDyn) > 1e-3) redesign = true;
+        if (redesign)
+        {
+            cur.cas = design (type, freq, gain + dyn, q, slope, sr);
+            designedDyn = dyn;
+        }
+    }
+
+    // ---- filtering ----
+    if (! fading())
+    {
+        route (cur.mode, l, r, len, [this] (int ch, double x) { return run (cur.cas, cur.z[ch], x); });
+    }
+    else
+    {
+        for (int i = 0; i < len; ++i)
+        {
+            const double inL = l[i], inR = stereo ? r[i] : 0.0;
+            double oL = inL, oR = inR, nL = inL, nR = inR;
+            old.processSample (oL, oR, stereo);
+            cur.processSample (nL, nR, stereo);
+            fade = std::min (1.0, fade + fadeStep);
+            l[i] = (float) (oL + (nL - oL) * fade);
+            if (stereo) r[i] = (float) (oR + (nR - oR) * fade);
+        }
+    }
+
+    // Safety net: if a state ever became non-finite, restart instead of outputting NaN forever.
+    if (! cur.finite() || ! old.finite())
+    {
+        cur.clear(); old.clear(); detector.reset();
+        for (int i = 0; i < len; ++i) { l[i] = 0.0f; if (r != nullptr) r[i] = 0.0f; }
+    }
+}
+} // namespace eq
