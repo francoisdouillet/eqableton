@@ -44,6 +44,12 @@ private:
             setParam (b, "dynon", demo[b].dyn ? 1.0f : 0.0f); setParam (b, "dyn", demo[b].dyn ? -6.0f : 0.0f);
             setParam (b, "src", demo[b].dyn ? 1.0f : 0.0f);
             if (demo[b].dyn) { setParam (b, "scauto", 0.0f); setParam (b, "scfreq", 5000.0f); }
+            // PRISMEQ_SNAPSHOT_SPECTRAL: the dynamic band in Spectral mode, listening around the 2.5 kHz bursts
+            if (demo[b].dyn && juce::SystemStats::getEnvironmentVariable ("PRISMEQ_SNAPSHOT_SPECTRAL", {}).isNotEmpty())
+            {
+                setParam (b, "det", 2.0f); setParam (b, "scfreq", 2500.0f); setParam (b, "scq", 0.7f);
+                setParam (b, "thr", -40.0f); setParam (b, "dyn", -12.0f);
+            }
             setParam (b, "used", 1.0f);
         }
         if (select) select();

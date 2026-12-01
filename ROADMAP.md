@@ -18,7 +18,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 7 | EQ dynamique | P1 | ✅ 👂 | 137/137 tests ; écoute et branchement sidechain dans Ableton à valider |
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ✅ 👂 | 163/163 tests ; MIDI : via le mapping d'Ableton (voir détail) |
 | 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
-| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch et EQ Match faits ; Spectral Dynamics, coloration à venir |
+| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch, EQ Match faits ; Spectral Dynamics fait (👂 écoute à valider) ; coloration à venir |
 | 11 | Multi-instances | P3 | ❌ | |
 | 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
 
@@ -139,6 +139,19 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
 
+### Spectral dynamics (01/12/2026) — `Source/dsp/SpectralDynamics.*` (section 9.2 du cahier des charges)
+- 👂 **Non déclaré prêt : test d'écoute à faire.** Activation : bande dynamique → menu Détection → « Spectral » ;
+  « Filtre détecteur… » règle la zone traitée (Auto = la bande elle-même) et l'« Intensité spectrale » (0–100 %)
+- ✅ Principe : STFT 2048 points (fenêtres racine de Hann, saut 512, reconstruction parfaite) ; dans la zone de la bande, chaque fréquence
+  a son propre détecteur (attaque / relâchement / seuil / plage de la bande) : seules les fréquences qui dépassent le seuil bougent
+- ✅ Mesuré (module) : sous le seuil → sortie = entrée retardée (écart 1,5·10⁻⁸) ; 1 kHz fort réduit de 11,8 dB (cible 12), 1,3 kHz faible
+  de la même bande intact (0,0 dB) ; hors bande intact ; sidechain : −12,0 dB ; plage positive +6,0 dB ; intensité 100 % / 50 % respectée
+- ✅ Mesuré (VST3 dans un hôte) : latence 2048 annoncée (+ FIR en Naturelle / Linéaire : 6144) ; dynamique classique comparée (tout baisse) ;
+  bypass aligné à l'échantillon ; activation en lecture sans clic (indice 1,03)
+- ✅ Affichage : réduction en cours par fréquence en corail sur le graphique (vérifié hors écran avec `PRISMEQ_SNAPSHOT_SPECTRAL=1`)
+- ℹ️ Limites : latence ~43 ms à 48 kHz (compensée par Ableton, mais gênante en direct) ; résolution ~23 Hz (moins sélectif dans le grave) ;
+  correction identique sur L et R (le routage M/S / L / R de la bande n'est pas appliqué en spectral)
+
 ### EQ Match (01/12/2026) — `Source/dsp/SpectrumMatch.*`, `Source/gui/MatchPanel.*` (section 9.3)
 - 👂 Bouton « Match » (en bas à droite du graphique) → panneau : référence = sidechain (autre piste) ou capture sur cette piste,
   « Écouter » la référence puis votre son (pendant la lecture), « Proposer », puis « Appliquer » (remplace les bandes, Ctrl+Z) ou « Annuler »
@@ -175,7 +188,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | EQ dynamique (Cloche et Shelf), attaque / relâchement | ✅ | aussi Tilt |
 | Filtrage du sidechain (side-chain filtering) réglable | ✅ | Auto ou manuel (fréquence, Q) par bande, courbe affichée ; testé |
 | Déclenchement externe (sidechain) | ✅ | + spectre et tracé de correction |
-| Spectral dynamics | ❌ | étape 10 du cahier des charges |
+| Spectral dynamics | 🟡 | 👂 fait et testé synthétiquement, écoute à valider ; ~43 ms de latence, L/R liés |
 | Surround / Dolby Atmos 9.1.6 | ⛔ | hors périmètre (Ableton = stéréo) |
 | EQ Sketch | ✅ | bouton « ✎ Dessiner » ; dessin → 1 à quelques bandes (≤ 1 dB d'écart, tremblements ignorés) ; Ctrl+Z annule |
 | Pente continue jusqu'à 96 dB/oct pour tous les types | 🟡 | 6–96 dB/oct par crans, coupe-bas/haut seulement |
@@ -214,7 +227,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
 ## À noter
-- Paramètres : 10 globaux + 24 × 18 = 442 (+ 1 « programme ») ; état version 6. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Paramètres : 10 globaux + 24 × 19 = 466 (+ 1 « programme ») ; état version 7. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
 - Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
 
 ## Commandes
@@ -236,8 +249,9 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 ## Outils de développement
 - `PrismEQSnapshot.exe [mode de phase]` avec `PRISMEQ_SNAPSHOT=<fichier.png>` : dessine l'interface **hors écran** (aucune fenêtre,
   ne vole pas le premier plan) avec 4 bandes de démonstration et enregistre l'image. Sert à vérifier la mise en page sans DAW.
-- Paramètres : 10 globaux + 24 × 18 = 442 (+ 1 « programme ») ; état version 6.
 - 30/11/2026 — Fonctions rapides Pro-Q 4 : Tilt plat, Brickwall, filtre du détecteur réglable, mesure CPU, échelle de l'interface 75–150 %, état v6 — 199/199 tests.
   Restent (gros chantiers) : EQ Sketch, EQ Match, Spectral dynamics, modes Character, pentes continues, instance list / collisions.
 - 01/12/2026 — EQ Sketch : dessin à la souris → bandes réelles (ajustement prudent, testé sur 6 cas) — 205/205 tests.
 - 01/12/2026 — EQ Match : référence (sidechain ou capture) vs son de la piste, correction lissée et plafonnée, proposition validée par l'utilisateur — 210/210 tests.
+- 01/12/2026 — Spectral dynamics : 3ᵉ mode de détection « Spectral » (correction fréquence par fréquence), intensité, affichage corail, état v7 — 224/224 tests.
+  Corrigés en route : réduction à 65 % de la cible (lobe de la fenêtre → niveau pris sur ±2 cases) ; clic à l'activation (la correction classique retombe en douceur).

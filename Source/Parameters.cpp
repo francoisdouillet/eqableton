@@ -42,7 +42,7 @@ float msFromText (const String& text)
 
 const StringArray& detectNames()
 {
-    static const StringArray t { String::fromUTF8 ("Crête"), "RMS" };
+    static const StringArray t { String::fromUTF8 ("Crête"), "RMS", "Spectral" };   // Spectral = per-frequency (STFT)
     return t;
 }
 
@@ -142,6 +142,9 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (freqText).withValueFromStringFunction (freqFromText)));
         g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "scq"), 6 }, n + "Filtre detecteur Q", logRange (0.1f, 10.0f), 1.0f,
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (qText).withValueFromStringFunction (numberFromText)));
+        // Added in state version 7: spectral dynamics intensity (share of the overshoot that is corrected)
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "specint"), 7 }, n + "Intensite spectrale", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (pctText).withValueFromStringFunction (numberFromText)));
         layout.add (std::move (g));
     }
     return layout;
@@ -167,5 +170,6 @@ void BandParams::attach (AudioProcessorValueTreeState& s, int band)
     scAuto = s.getRawParameterValue (bandId (band, "scauto"));
     scFreq = s.getRawParameterValue (bandId (band, "scfreq"));
     scQ    = s.getRawParameterValue (bandId (band, "scq"));
+    specInt = s.getRawParameterValue (bandId (band, "specint"));
 }
 } // namespace params

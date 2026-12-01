@@ -43,8 +43,14 @@ void PrismEQProcessor::updatePhaseEngine (bool force)
     const int N = mode == 2 ? (4096 << jlimit (0, 2, res)) : (rate > 50000.0 ? 16384 : 8192);
     const float scale = gainScale->load() * 0.01f;
 
-    // everything the kernels depend on
-    std::vector<float> key { (float) mode, (float) N, (float) rate };
+    // spectral dynamics adds its own latency when at least one band uses it
+    bool spectralOn = false;
+    for (auto& p : bp)
+        spectralOn = spectralOn || (p.used->load() > 0.5f && p.on->load() > 0.5f && p.dynOn->load() > 0.5f
+                                    && (int) p.det->load() == 2 && eq::hasGain ((int) p.type->load()) && std::abs (p.dyn->load()) > 0.05f);
+
+    // everything the kernels and the latency depend on
+    std::vector<float> key { (float) mode, (float) N, (float) rate, spectralOn ? 1.0f : 0.0f };
     std::vector<eq::FirBand> firBands;
     if (mode != 0)
         for (int b = 0; b < kNumBands; ++b)
@@ -59,7 +65,8 @@ void PrismEQProcessor::updatePhaseEngine (bool force)
         }
 
     if (! force && key == lastFirKey) return;
-    const bool configChanged = force || lastFirKey.size() < 3 || key[0] != lastFirKey[0] || key[1] != lastFirKey[1] || key[2] != lastFirKey[2];
+    const bool configChanged = force || lastFirKey.size() < 4 || key[0] != lastFirKey[0] || key[1] != lastFirKey[1]
+                               || key[2] != lastFirKey[2] || key[3] != lastFirKey[3];
     lastFirKey = key;
 
     int latency = 0;
@@ -95,10 +102,13 @@ void PrismEQProcessor::updatePhaseEngine (bool force)
 
     if (configChanged)
     {
+        const int total = latency + (spectralOn ? eq::SpectralDynamics::latency() : 0);
         pubMode.store (mode);
-        pubLatency.store (latency);
+        pubFirLatency.store (latency);
+        pubSpectral.store (spectralOn);
+        pubLatency.store (total);
         pubSerial.fetch_add (1, std::memory_order_release);
-        if (getLatencySamples() != latency) setLatencySamples (latency);
+        if (getLatencySamples() != total) setLatencySamples (total);
     }
 }
 
@@ -232,6 +242,7 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
     currentSampleRate.store (sampleRate);
     for (auto& b : bands) b.prepare (sr);
     solo.prepare (sr);
+    spectral.prepare (sr);
     dry.setSize (2, kMaxChunk);
 
     // phase engine: load the kernels for the current settings, then prepare (makes them active)
@@ -240,10 +251,12 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
     convDirect->prepare (spec);
     convCross->prepare (spec);
     crossBuf.setSize (2, kMaxChunk);
-    dryDelay.prepare (8192, kMaxChunk);
-    scDelay.prepare (8192, kMaxChunk);
+    dryDelay.prepare (8192 + eq::SpectralDynamics::latency(), kMaxChunk);
+    scDelay.prepare (8192 + eq::SpectralDynamics::latency(), kMaxChunk);
     activeMode = pubMode.load();
     activeLatency = pubLatency.load();
+    activeFirLatency = pubFirLatency.load();
+    activeSpectral = pubSpectral.load();
     activeSerial = pubSerial.load();
     switching = false;
     modeFade.reset (sampleRate, 0.015);
@@ -327,15 +340,18 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
     {
         activeMode = pubMode.load();
         activeLatency = pubLatency.load();
+        activeFirLatency = pubFirLatency.load();
+        activeSpectral = pubSpectral.load();
         activeSerial = serial;
         switching = false;
         convDirect->reset();
         convCross->reset();
+        spectral.reset();
         dryDelay.clear();
         scDelay.clear();
-        // a delaying (linear) engine only outputs sound `latency` samples after its reset:
-        // stay muted until then, so the sound fades in instead of starting abruptly
-        holdSilence = activeMode != 0 ? activeLatency : 0;
+        // a delaying engine (linear FIR, spectral STFT) only outputs sound `latency` samples after
+        // its reset: stay muted until then, so the sound fades in instead of starting abruptly
+        holdSilence = activeLatency;
     }
     if (! switching && modeFade.getTargetValue() < 1.0f)
     {
@@ -361,7 +377,8 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
     // the sidechain must be delayed like the main signal, or dynamic bands would react early
     {
         float* sc[2] = { scL, scR };
-        if (scL != nullptr) scDelay.process (sc, scR != nullptr ? 2 : 1, n, activeLatency);
+        // aligned with the main signal where the dynamic bands listen (after the FIR, before the spectral stage)
+        if (scL != nullptr) scDelay.process (sc, scR != nullptr ? 2 : 1, n, activeFirLatency);
         if (scR == nullptr) scR = scL;
     }
     if (scL != nullptr && analyzerActive.load()) pushAnalyzer (scFifo, scL, scR != scL ? scR : nullptr, n);
@@ -419,7 +436,8 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
             s.dynThresholdDb = p.thr->load();
             s.attackMs       = p.atk->load();
             s.releaseMs      = p.rel->load();
-            s.rms            = p.det->load() > 0.5f;
+            s.rms            = (int) p.det->load() == 1;
+            if ((int) p.det->load() == 2) s.dynOn = false;   // spectral: handled by the STFT stage below
             s.external       = p.src->load() > 0.5f;
             s.scAuto         = p.scAuto->load() > 0.5f;
             s.scFreq         = p.scFreq->load();
@@ -441,6 +459,31 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
         dynGainDb[(size_t) b].store (d);
         float held = dynHoldDb[(size_t) b].load (std::memory_order_relaxed);
         while (std::abs (d) > std::abs (held) && ! dynHoldDb[(size_t) b].compare_exchange_weak (held, d, std::memory_order_relaxed)) {}
+    }
+
+    // Spectral dynamics: per-frequency reduction / expansion inside the spectral bands
+    if (activeSpectral)
+    {
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            const auto& p = bp[(size_t) b];
+            auto& sb = specBands[(size_t) b];
+            const int type = (int) p.type->load();
+            sb.active = p.used->load() > 0.5f && p.on->load() > 0.5f && p.dynOn->load() > 0.5f && (int) p.det->load() == 2
+                        && eq::hasGain (type) && std::abs (p.dyn->load()) > 0.05f;
+            if (! sb.active) continue;
+            const bool manual = p.scAuto->load() < 0.5f;   // the detector filter sets the region the band listens to
+            sb.type = manual ? eq::Bell : type;
+            sb.freq = manual ? p.scFreq->load() : p.freq->load();
+            sb.q    = manual ? p.scQ->load() : p.q->load();
+            sb.rangeDb = p.dyn->load() * scale;
+            sb.thresholdDb = p.thr->load();
+            sb.attackMs = p.atk->load();
+            sb.releaseMs = p.rel->load();
+            sb.intensity = p.specInt->load() * 0.01;
+            sb.external = p.src->load() > 0.5f;
+        }
+        spectral.process (L, R, scL, scR, n, specBands);
     }
 
     // Solo: listen to the region of one band (crossfaded in / out)

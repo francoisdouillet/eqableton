@@ -8,6 +8,7 @@
 #include "dsp/BandSolo.h"
 #include "dsp/PhaseFIR.h"
 #include "dsp/DelayLine.h"
+#include "dsp/SpectralDynamics.h"
 #include <juce_dsp/juce_dsp.h>
 #include "PresetManager.h"
 #include "UndoHistory.h"
@@ -23,7 +24,8 @@ public:
     //  4 = "autogain" and "invert" (phase) parameters
     //  5 = "phasemode" (zero latency / natural / linear) and "linres" parameters
     //  6 = per-band detector filter (scauto, scfreq, scq); Flat Tilt type, Brickwall slope
-    static constexpr int kStateVersion = 6;
+    //  7 = spectral dynamics ("Spectral" detection choice, "specint" intensity)
+    static constexpr int kStateVersion = 7;
 
     PrismEQProcessor();
     ~PrismEQProcessor() override;
@@ -122,6 +124,8 @@ public:
     // Phase mode actually running (0 zero latency, 1 natural, 2 linear) and its latency (samples).
     int getActivePhaseMode() const { return pubMode.load(); }
     int getActiveLatency() const   { return pubLatency.load(); }
+    bool isSpectralActive() const  { return pubSpectral.load(); }
+    eq::SpectralDynamics spectral;   // public for the GUI (reads displayGainDb only)
 
 private:
     // ---- Natural / Linear phase engine ----
@@ -136,9 +140,13 @@ private:
     eq::DelayLine dryDelay, scDelay;
     std::vector<float> lastFirKey;                 // message thread: what the loaded kernels were built from
     int lastCrossAt = 0, ticks = 0;                // message thread: keeps cross conv alive briefly after use
-    std::atomic<int> pubMode { 0 }, pubLatency { 0 }, pubSerial { 0 };
+    std::atomic<int> pubMode { 0 }, pubLatency { 0 }, pubSerial { 0 }, pubFirLatency { 0 };
+    std::atomic<bool> pubSpectral { false };
     std::atomic<bool> crossActive { false };
     int activeMode = 0, activeLatency = 0, activeSerial = 0;   // audio thread
+    int activeFirLatency = 0;                                   // audio thread: latency of the FIR part only
+    bool activeSpectral = false;                                // audio thread
+    std::array<eq::SpectralDynamics::Band, eq::SpectralDynamics::maxBands> specBands {};
     bool switching = false;                                     // audio thread
     int holdSilence = 0;                                        // audio thread: samples to stay muted after a switch
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> modeFade;

@@ -19,6 +19,7 @@
 #include "../Source/dsp/PhaseFIR.h"
 #include "../Source/dsp/EQSketch.h"
 #include "../Source/dsp/SpectrumMatch.h"
+#include "../Source/dsp/SpectralDynamics.h"
 
 using namespace juce;
 
@@ -92,6 +93,8 @@ struct Rig
         if (what == "Gain" || what == "Plage dynamique") return (v + 30.0f) / 60.0f;
         if (what == "Seuil")           return (v + 80.0f) / 80.0f;
         if (what == "Entree")          return (v + 24.0f) / 48.0f;
+        if (what == "Detection")       return v / 2.0f;           // Crete, RMS, Spectral
+        if (what == "Intensite spectrale") return v / 100.0f;
         if (what == "Filtre detecteur frequence") return std::log (v / 20.0f) / std::log (1000.0f);
         if (what == "Filtre detecteur Q") return std::log (v / 0.1f) / std::log (100.0f);
         if (what == "Attaque")         return std::log (v / 0.1f) / std::log (5000.0f);
@@ -227,7 +230,7 @@ void testLoad()
     check ("Nom du plugin = PrismEQ", r.p->getName() == "PrismEQ", r.p->getName());
     // 6 global + 24 x 10 band parameters; our own "Bypass" is the host bypass (no extra wrapper parameter)
     const auto& ps = r.p->getParameters();
-    check ("443 parametres exposes a l'hote (10 globaux + 24 x 18 + 1 programme)", ps.size() == 443, String (ps.size()));
+    check ("467 parametres exposes a l'hote (10 globaux + 24 x 19 + 1 programme)", ps.size() == 467, String (ps.size()));
     auto* bypass = r.p->getBypassParameter();
     check ("Le bypass de l'hote est le parametre Bypass de PrismEQ", bypass != nullptr && bypass->getName (64) == "Bypass",
            bypass != nullptr ? bypass->getName (64) : String ("aucun"));
@@ -452,7 +455,7 @@ void testState()
         MemoryBlock inner;
         if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
         auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
-        check ("L'etat sauvegarde porte un numero de version (6)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 6,
+        check ("L'etat sauvegarde porte un numero de version (7)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 7,
                xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
 
         // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
@@ -496,7 +499,7 @@ void testState()
         {
             if (mismatches++ == 0) first = params[i]->getName (64) + " " + String (values[(size_t) i]) + " -> " + String (params[i]->getValue());
         }
-    check ("Les 443 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
+    check ("Les 467 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
 }
 
 void testTextEntry()
@@ -1299,6 +1302,184 @@ void testMatch()
     }
 }
 
+// Amplitude of one frequency in a signal segment (single-bin DFT)
+double toneAmp (const float* x, int n, double f, double sr)
+{
+    std::complex<double> acc;
+    for (int i = 0; i < n; ++i) acc += (double) x[i] * std::polar (1.0, -2.0 * MathConstants<double>::pi * f * i / sr);
+    return 2.0 * std::abs (acc) / n;
+}
+
+// --- Spectral dynamics module, synthetic signals ---
+void testSpectralModule()
+{
+    section ("Spectral dynamics (module) : reconstruction, selectivite, sidechain");
+    const double sr = 48000;
+    using SD = eq::SpectralDynamics;
+    auto bandAt = [] (double f, double q, double range, double thr)
+    {
+        std::array<SD::Band, SD::maxBands> b {};
+        b[0].active = true; b[0].type = eq::Bell; b[0].freq = f; b[0].q = q;
+        b[0].rangeDb = range; b[0].thresholdDb = thr; b[0].attackMs = 5; b[0].releaseMs = 80;
+        return b;
+    };
+    // runs `seconds` of a two-channel signal (and optional sidechain) through the module
+    auto run = [sr] (SD& sd, const std::array<SD::Band, SD::maxBands>& bands, std::function<float (int)> main, std::function<float (int)> sc, double seconds)
+    {
+        const int n = (int) (sr * seconds);
+        std::vector<float> l ((size_t) n), r ((size_t) n), s ((size_t) n);
+        for (int i = 0; i < n; ++i) { l[(size_t) i] = r[(size_t) i] = main (i); s[(size_t) i] = sc ? sc (i) : 0.0f; }
+        for (int p = 0; p < n; p += 512)
+        {
+            const int len = jmin (512, n - p);
+            sd.process (l.data() + p, r.data() + p, sc ? s.data() + p : nullptr, sc ? s.data() + p : nullptr, len, bands);
+        }
+        return l;
+    };
+    auto sine = [sr] (double f, double dbfs) { const double a = std::pow (10.0, dbfs / 20.0); return [=] (int i) { return (float) (a * std::sin (2.0 * MathConstants<double>::pi * f * i / sr)); }; };
+    auto gainAt = [sr] (const std::vector<float>& out, double f, double dbfs)
+    {
+        const int n = (int) out.size(), seg = (int) sr;   // last second
+        return 20.0 * std::log10 (toneAmp (out.data() + n - seg, seg, f, sr) / std::pow (10.0, dbfs / 20.0));
+    };
+
+    {
+        SD sd; sd.prepare (sr);
+        Random rnd (3);
+        std::vector<float> in ((size_t) sr);
+        for (auto& v : in) v = (rnd.nextFloat() - 0.5f) * 0.1f;   // quiet noise: below a 0 dBFS threshold
+        auto out = run (sd, bandAt (1000, 1, -12, 0.0), [&] (int i) { return in[(size_t) i]; }, nullptr, 1.0);
+        float maxErr = 0;
+        for (int i = SD::latency(); i < (int) in.size(); ++i) maxErr = jmax (maxErr, std::abs (out[(size_t) i] - in[(size_t) (i - SD::latency())]));
+        check ("Sous le seuil : sortie = entree retardee de " + String (SD::latency()) + " echantillons (reconstruction parfaite)", maxErr < 1e-4f, "ecart " + String (maxErr));
+    }
+    {
+        // the key property: a loud tone above the threshold is reduced, a quiet neighbour in the same band is not
+        SD sd; sd.prepare (sr);
+        auto two = [s1 = sine (1000, -6), s2 = sine (1300, -40)] (int i) { return s1 (i) + s2 (i); };
+        auto out = run (sd, bandAt (1150, 0.7, -12, -30), two, nullptr, 2.0);
+        const double loud = gainAt (out, 1000, -6), quiet = gainAt (out, 1300, -40);
+        check ("Meme bande : 1 kHz fort (-6 dBFS) reduit de ~12 dB", std::abs (loud + 12.0) < 1.5, db (loud));
+        check ("Meme bande : 1.3 kHz faible (-40 dBFS) presque intact (< 1.5 dB)", std::abs (quiet) < 1.5, db (quiet));
+    }
+    {
+        SD sd; sd.prepare (sr);
+        auto out = run (sd, bandAt (1000, 1, -12, -30), sine (8000, -6), nullptr, 2.0);
+        const double g = gainAt (out, 8000, -6);
+        check ("Hors de la bande (8 kHz fort, bande a 1 kHz) : intact", std::abs (g) < 0.5, db (g));
+    }
+    {
+        SD sd; sd.prepare (sr);
+        auto b = bandAt (1000, 1, -12, -30);
+        b[0].external = true;
+        auto out = run (sd, b, sine (1000, -40), sine (1000, -6), 2.0);
+        const double g = gainAt (out, 1000, -40);
+        check ("Sidechain : 1 kHz faible de la piste reduit par le 1 kHz fort du sidechain", std::abs (g + 12.0) < 1.5, db (g));
+    }
+    {
+        SD sd; sd.prepare (sr);
+        auto out = run (sd, bandAt (1000, 1, 6, -30), sine (1000, -12), nullptr, 2.0);
+        const double g = gainAt (out, 1000, -12);
+        check ("Plage positive : frequence au-dessus du seuil augmentee (+6 dB)", std::abs (g - 6.0) < 1.5, db (g));
+    }
+    {
+        SD a, b; a.prepare (sr); b.prepare (sr);
+        auto full = bandAt (1000, 1, -20, -30), half = full;
+        half[0].intensity = 0.5;
+        const double g1 = gainAt (run (a, full, sine (1000, -6), nullptr, 2.0), 1000, -6);
+        const double g2 = gainAt (run (b, half, sine (1000, -6), nullptr, 2.0), 1000, -6);
+        check ("Intensite : 100 % -> plage atteinte (-20), 50 % -> moitie du depassement (-12)", std::abs (g1 + 20.0) < 1.5 && std::abs (g2 + 12.0) < 1.5,
+               db (g1) + " / " + db (g2));
+    }
+}
+
+// --- Spectral dynamics on the hosted VST3 ---
+void testSpectralHosted()
+{
+    section ("Spectral dynamics sur le VST3 (latence, selectivite vs dynamique classique, bypass, bascule)");
+    // let the plugin publish the engine change (message thread), then settle the audio
+    auto apply = [] (Rig& r) { for (int i = 0; i < 3; ++i) { r.settle (0.1); MessageManager::getInstance()->runDispatchLoopUntil (120); } r.settle (0.5); };
+    auto twoTone = [] (Rig& r, double& loud, double& quiet)
+    {
+        const int n = (int) (r.sr * 2.0);
+        AudioBuffer<float> io (2, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / r.sr;
+            const float v = (float) (0.5 * std::sin (2.0 * MathConstants<double>::pi * 1000.0 * t) + 0.01 * std::sin (2.0 * MathConstants<double>::pi * 1300.0 * t));
+            io.setSample (0, i, v); io.setSample (1, i, v);
+        }
+        r.run (io);
+        const int seg = (int) r.sr;
+        loud  = 20.0 * std::log10 (toneAmp (io.getReadPointer (0) + n - seg, seg, 1000.0, r.sr) / 0.5);
+        quiet = 20.0 * std::log10 (toneAmp (io.getReadPointer (0) + n - seg, seg, 1300.0, r.sr) / 0.01);
+    };
+    auto setup = [] (Rig& r, int detection)
+    {
+        r.band (0, eq::Bell, 1150, 0, 0.7f);
+        r.set (0, "Dynamique", 1.0f); r.set (0, "Plage dynamique", -12.0f); r.set (0, "Seuil", -30.0f);
+        r.set (0, "Detection", (float) detection);
+    };
+    {
+        Rig r (48000, 512);
+        setup (r, 2);
+        apply (r);
+        const int lat = r.p->getLatencySamples();
+        double loud, quiet; twoTone (r, loud, quiet);
+        check ("Bande spectrale : latence annoncee " + String (eq::SpectralDynamics::latency()) + " echantillons", lat == eq::SpectralDynamics::latency(), String (lat));
+        check ("Spectral : 1 kHz fort reduit (~-12 dB), 1.3 kHz faible de la meme bande intact",
+               std::abs (loud + 12.0) < 1.5 && std::abs (quiet) < 1.5, "fort " + db (loud) + " / faible " + db (quiet));
+        setPhaseMode (r, 2);
+        check ("Spectral + phase lineaire : latences additionnees (4096 + 2048)", r.p->getLatencySamples() == 4096 + eq::SpectralDynamics::latency(),
+               String (r.p->getLatencySamples()));
+    }
+    {
+        Rig r (48000, 512);
+        setup (r, 0);   // classic (whole-band) dynamics, for comparison
+        apply (r);
+        double loud, quiet; twoTone (r, loud, quiet);
+        check ("Dynamique classique (comparaison) : toute la bande baisse, le faible aussi", loud < -8.0 && quiet < -8.0,
+               "fort " + db (loud) + " / faible " + db (quiet));
+        check ("... et aucune latence ajoutee", r.p->getLatencySamples() == 0, String (r.p->getLatencySamples()));
+    }
+    {
+        Rig r (48000, 512);
+        setup (r, 2);
+        apply (r);
+        const int lat = r.p->getLatencySamples();
+        r.param ("Bypass")->setValueNotifyingHost (1.0f);
+        r.settle (0.3);
+        const int n = 24000;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        Random rnd (31);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) { const float v = rnd.nextFloat() - 0.5f; io.setSample (c, i, v); ref.setSample (c, i, v); }
+        r.run (io);
+        float maxDiff = 0;
+        for (int c = 0; c < 2; ++c) for (int i = lat; i < n; ++i) maxDiff = jmax (maxDiff, std::abs (io.getSample (c, i) - ref.getSample (c, i - lat)));
+        check ("Spectral + bypass : signal direct retarde de la meme latence (exact)", maxDiff == 0.0f, "ecart " + String (maxDiff));
+    }
+    {
+        // turning spectral detection on while playing: fade / wait for the latency / fade in, no click
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1150, 3, 0.7f);
+        r.set (0, "Dynamique", 1.0f); r.set (0, "Plage dynamique", -6.0f); r.set (0, "Seuil", -60.0f);
+        r.settle (0.3);
+        const int n = 48000;
+        AudioBuffer<float> io (2, n);
+        for (int i = 0; i < n; ++i) for (int c = 0; c < 2; ++c) io.setSample (c, i, 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / 48000.0));
+        MidiBuffer midi;
+        const int at = 12032;
+        for (int s = 0; s < n; s += 256)
+        {
+            if (s == at) { r.set (0, "Detection", 2.0f); MessageManager::getInstance()->runDispatchLoopUntil (150); }
+            AudioBuffer<float> view (io.getArrayOfWritePointers(), 2, s, jmin (256, n - s));
+            r.p->processBlock (view, midi);
+        }
+        const double k = clickRatio (io, 0, at - 480, n - 1, 2.0 * MathConstants<double>::pi * 1000.0 / 48000.0);
+        check ("Activation du mode spectral pendant la lecture : pas de clic", k < 1.5, String (k, 2));
+    }
+}
+
 // --- CPU: time to process 10 s of stereo audio with a heavy setup, as % of real time ---
 void testCpu()
 {
@@ -1772,6 +1953,8 @@ int main (int argc, char* argv[])
         testFlatTiltBrickwall();
         testSketch();
         testMatch();
+        testSpectralModule();
+        testSpectralHosted();
         testCpu();
     }
     catch (const std::exception& e)

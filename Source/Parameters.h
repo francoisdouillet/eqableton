@@ -26,7 +26,7 @@ struct BandParams
     std::atomic<float>* used = nullptr, *on = nullptr, *type = nullptr, *freq = nullptr, *gain = nullptr,
                       *q = nullptr, *slope = nullptr, *stereo = nullptr, *dyn = nullptr, *thr = nullptr,
                       *dynOn = nullptr, *atk = nullptr, *rel = nullptr, *det = nullptr, *src = nullptr,
-                      *scAuto = nullptr, *scFreq = nullptr, *scQ = nullptr;
+                      *scAuto = nullptr, *scFreq = nullptr, *scQ = nullptr, *specInt = nullptr;
 
     void attach (juce::AudioProcessorValueTreeState& s, int band);
 };

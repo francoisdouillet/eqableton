@@ -123,6 +123,9 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
         else
         {
             detector.reset();
+            // dynamics just switched off (or handed to the spectral stage): glide the last
+            // correction back to 0 instead of dropping it in one step (no click)
+            dyn = std::abs (designedDyn) > 1e-3 ? designedDyn * (1.0 - a) : 0.0;
         }
 
         if (std::abs (dyn - designedDyn) > 1e-3) redesign = true;

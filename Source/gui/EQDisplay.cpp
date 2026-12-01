@@ -1387,6 +1387,33 @@ void EQDisplay::paint (Graphics& g)
         g.strokePath (p, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
     }
 
+    // spectral dynamics: the correction applied right now, frequency by frequency (coral)
+    if (proc.isSpectralActive())
+    {
+        using SD = eq::SpectralDynamics;
+        Path line;
+        float strongest = 0.0f;
+        for (int i = 0; i < SD::displayPoints; ++i)
+        {
+            const float db = proc.spectral.displayGainDb[(size_t) i].load();
+            strongest = jmax (strongest, std::abs (db));
+            const Point<float> pt (freqToX (SD::displayFreq (i)), jlimit (a.getY(), a.getBottom(), gainToY (db)));
+            i == 0 ? line.startNewSubPath (pt) : line.lineTo (pt);
+        }
+        if (strongest > 0.05f)
+        {
+            Path fill (line);
+            fill.lineTo (freqToX (SD::displayFreq (SD::displayPoints - 1)), zeroY);
+            fill.lineTo (freqToX (SD::displayFreq (0)), zeroY);
+            fill.closeSubPath();
+            const Colour coral (0xffff6b8b);
+            g.setColour (coral.withAlpha (0.25f));
+            g.fillPath (fill);
+            g.setColour (coral.withAlpha (0.95f));
+            g.strokePath (line, PathStrokeType (1.6f));
+        }
+    }
+
     // nodes
     static const char* stereoTag[] = { "", "L", "R", "M", "S" };
     for (int b = 0; b < kNumBands; ++b)

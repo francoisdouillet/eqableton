@@ -14,7 +14,8 @@ namespace bandclip
 inline const std::vector<const char*>& fields()
 {
     static const std::vector<const char*> f { "on", "type", "freq", "gain", "q", "slope", "stereo",
-                                              "dyn", "thr", "dynon", "atk", "rel", "det", "src" };
+                                              "dyn", "thr", "dynon", "atk", "rel", "det", "src",
+                                              "scauto", "scfreq", "scq", "specint" };
     return f;
 }
 

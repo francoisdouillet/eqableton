@@ -14,44 +14,51 @@ public:
     {
         autoBtn.setButtonText (u8 ("Auto (suit la bande)"));
         addAndMakeVisible (autoBtn);
-        for (auto* s : { &freq, &q })
+        for (auto* s : { &freq, &q, &intensity })
         {
             s->setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
             s->setTextBoxStyle (Slider::TextBoxBelow, false, 76, 18);
             s->setColour (Slider::rotarySliderFillColourId, Colour (0xffff9f43));
             addAndMakeVisible (*s);
         }
-        for (auto* l : { &lf, &lq }) { l->setJustificationType (Justification::centred); addAndMakeVisible (*l); }
+        intensity.setColour (Slider::rotarySliderFillColourId, Colour (0xffff6b8b));
+        for (auto* l : { &lf, &lq, &li }) { l->setJustificationType (Justification::centred); addAndMakeVisible (*l); }
         lf.setText (u8 ("Fréquence"), dontSendNotification);
         lq.setText ("Largeur (Q)", dontSendNotification);
-        info.setText (u8 ("Le détecteur n'écoute que cette zone du signal (piste ou sidechain)."), dontSendNotification);
+        li.setText (u8 ("Intensité spectrale"), dontSendNotification);
+        intensity.setTooltip (u8 ("Mode Spectral : part du dépassement qui est corrigée (100 % = jusqu'à la plage)"));
+        info.setText (u8 ("Le détecteur n'écoute que cette zone du signal (piste ou sidechain). "
+                          "En mode Spectral, c'est aussi la zone traitée."), dontSendNotification);
         info.setFont (Font (FontOptions (11.0f)));
         addAndMakeVisible (info);
 
         autoAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, PrismEQProcessor::pid (band, "scauto"), autoBtn);
         freqAtt = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, PrismEQProcessor::pid (band, "scfreq"), freq);
         qAtt    = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, PrismEQProcessor::pid (band, "scq"), q);
+        intAtt  = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (p.apvts, PrismEQProcessor::pid (band, "specint"), intensity);
         autoBtn.onStateChange = [this] { freq.setEnabled (! autoBtn.getToggleState()); q.setEnabled (! autoBtn.getToggleState()); };
         autoBtn.onStateChange();
-        setSize (260, 170);
+        setSize (360, 180);
     }
 
     void resized() override
     {
         auto r = getLocalBounds().reduced (8);
         autoBtn.setBounds (r.removeFromTop (24));
-        info.setBounds (r.removeFromBottom (28));
-        auto left = r.removeFromLeft (r.getWidth() / 2);
-        lf.setBounds (left.removeFromTop (16)); freq.setBounds (left);
-        lq.setBounds (r.removeFromTop (16));    q.setBounds (r);
+        info.setBounds (r.removeFromBottom (32));
+        const int w = r.getWidth() / 3;
+        auto c1 = r.removeFromLeft (w), c2 = r.removeFromLeft (w);
+        lf.setBounds (c1.removeFromTop (16)); freq.setBounds (c1);
+        lq.setBounds (c2.removeFromTop (16)); q.setBounds (c2);
+        li.setBounds (r.removeFromTop (16));  intensity.setBounds (r);
     }
 
 private:
     ToggleButton autoBtn;
-    Slider freq, q;
-    Label lf, lq, info;
+    Slider freq, q, intensity;
+    Label lf, lq, li, info;
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> autoAtt;
-    std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> freqAtt, qAtt;
+    std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment> freqAtt, qAtt, intAtt;
 };
 } // namespace
 
@@ -94,7 +101,9 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     stereoBox.addItemList (PrismEQProcessor::stereoNames(), 1);
     detBox.addItemList (params::detectNames(), 1);
     srcBox.addItemList (params::sourceNames(), 1);
-    detBox.setTooltip (u8 ("Crête : réagit aux pointes (transitoires). RMS : réagit à l'énergie moyenne (plus doux)."));
+    detBox.setTooltip (u8 ("Crête : réagit aux pointes (transitoires). RMS : réagit à l'énergie moyenne (plus doux).\n"
+                           "Spectral : seules les fréquences qui dépassent le seuil sont corrigées, les voisines restent "
+                           "intactes (ajoute ~43 ms de latence, compensée par Ableton)."));
     srcBox.setTooltip (u8 ("Piste : la bande réagit au son de cette piste. Sidechain : elle réagit à une autre piste "
                            "(dans Ableton, choisissez-la dans la section Sidechain du plugin)."));
     for (auto* c : { &typeBox, &slopeBox, &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
