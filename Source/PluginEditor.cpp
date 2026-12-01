@@ -149,6 +149,18 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
             display.applySketch (t);
             display.showSketchOverlay (t);
         }
+        // developer snapshot of EQ Match: panel open with a proposal
+        if (SystemStats::getEnvironmentVariable ("PRISMEQ_SNAPSHOT_MATCH", {}).isNotEmpty())
+        {
+            std::vector<double> c ((size_t) eq::SketchGrid::size);
+            for (int i = 0; i < eq::SketchGrid::size; ++i)
+            {
+                const double f = eq::SketchGrid::freqAt (i);
+                c[(size_t) i] = eq::analogMagnitudeDb (eq::LowShelf, 120, 2.5, 0.71, 1, f) + eq::analogMagnitudeDb (eq::Bell, 2500, -3, 1.2, 1, f);
+            }
+            display.setMatchOpen (true);
+            display.setMatchProposal (eq::fitSketch (c, 6));
+        }
     });
     startTimerHz (10);
 }

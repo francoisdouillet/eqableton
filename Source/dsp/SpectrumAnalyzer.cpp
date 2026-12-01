@@ -34,7 +34,10 @@ void SpectrumAnalyzer::pull (AnalyzerFifo& f)
     float tmp[2048];
     int got;
     while ((got = f.pull (tmp, 2048)) > 0)
+    {
         push (tmp, got);   // always drained, even when frozen, so the queue never fills up
+        if (tap) tap (tmp, got);
+    }
 }
 
 float SpectrumAnalyzer::levelAt (double freq, double sr) const

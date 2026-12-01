@@ -18,6 +18,7 @@
 #include "../Source/BandClipboard.h"
 #include "../Source/dsp/PhaseFIR.h"
 #include "../Source/dsp/EQSketch.h"
+#include "../Source/dsp/SpectrumMatch.h"
 
 using namespace juce;
 
@@ -1210,6 +1211,94 @@ void testSketch()
     }
 }
 
+// --- EQ Match: long-term spectra of noise, one of them through a known EQ ---
+void testMatch()
+{
+    section ("EQ Match (spectres moyens, correction, bandes proposees)");
+    using G = eq::SketchGrid;
+    const double sr = 48000;
+    // 5 s of white noise for the source; the reference is the SAME kind of noise through a known EQ
+    auto learn = [sr] (eq::SpectrumAverager& avg, const std::vector<eq::Cascade>& eqs, int seed)
+    {
+        Random rnd (seed);
+        std::vector<std::array<std::array<double, 2>, eq::maxSections>> z (eqs.size());
+        for (auto& zz : z) for (auto& s : zz) s = { 0.0, 0.0 };
+        std::vector<float> block (1024);
+        for (int pos = 0; pos < (int) (sr * 5); pos += 1024)
+        {
+            for (auto& v : block)
+            {
+                double x = rnd.nextDouble() - 0.5;
+                for (size_t e = 0; e < eqs.size(); ++e)
+                {
+                    double zs[eq::maxSections][2];
+                    for (int s = 0; s < eq::maxSections; ++s) { zs[s][0] = z[e][(size_t) s][0]; zs[s][1] = z[e][(size_t) s][1]; }
+                    x = eq::run (eqs[e], zs, x);
+                    for (int s = 0; s < eq::maxSections; ++s) { z[e][(size_t) s][0] = zs[s][0]; z[e][(size_t) s][1] = zs[s][1]; }
+                }
+                v = (float) x;
+            }
+            avg.push (block.data(), (int) block.size());
+        }
+    };
+    {
+        eq::SpectrumAverager a, b;
+        learn (a, {}, 1); learn (b, {}, 2);
+        const auto c = eq::matchCorrection (a.gridDb (sr), b.gridDb (sr), 1.0);
+        double worst = 0; for (auto v : c) worst = jmax (worst, std::abs (v));
+        const auto bands = eq::fitSketch (c, 6);
+        check ("Meme bruit en reference et en source : correction ~0 (< 1 dB), aucune bande", worst < 1.0 && bands.empty(),
+               "ecart max " + db (worst) + ", " + String ((int) bands.size()) + " bande(s), " + String (a.seconds (sr), 1) + " s analysees");
+    }
+    {
+        const auto bell = eq::design (eq::Bell, 1000, 6, 1, 1, sr), shelf = eq::design (eq::HighShelf, 5000, -4, 0.71, 1, sr);
+        eq::SpectrumAverager ref, src;
+        learn (ref, { bell, shelf }, 3); learn (src, {}, 4);
+        const auto c = eq::matchCorrection (ref.gridDb (sr), src.gridDb (sr), 1.0);
+        // expected: the reference EQ curve minus its weighted average (level is not matched)
+        std::vector<double> exp ((size_t) G::size);
+        double sw = 0, swd = 0;
+        for (int i = 0; i < G::size; ++i)
+        {
+            const double f = G::freqAt (i);
+            exp[(size_t) i] = eq::magnitudeDb (bell, f, sr) + eq::magnitudeDb (shelf, f, sr);
+            if (f >= 40 && f <= 16000) { sw += 1; swd += exp[(size_t) i]; }
+        }
+        double worst = 0; String where;
+        for (int i = 0; i < G::size; ++i)
+        {
+            const double f = G::freqAt (i);
+            if (f < 60 || f > 14000) continue;
+            const double e = std::abs (c[(size_t) i] - (exp[(size_t) i] - swd / sw));
+            if (e > worst) { worst = e; where = String (f, 0) + " Hz"; }
+        }
+        check ("Reference = bruit + Cloche +6 dB a 1 kHz + Shelf -4 dB a 5 kHz : correction retrouvee (< 1.5 dB, 60 Hz - 14 kHz)",
+               worst < 1.5, "ecart max " + db (worst) + " a " + where);
+        const auto bands = eq::fitSketch (c, 6);
+        bool bump = false, cut = false;
+        for (auto& b : bands)
+        {
+            bump = bump || (b.type == eq::Bell && std::abs (std::log2 (b.freq / 1000.0)) < 0.5 && b.gainDb > 3.0);
+            cut  = cut  || (b.freq > 2500.0 && b.gainDb < -1.5);
+        }
+        check ("Bandes proposees : une bosse vers 1 kHz et une baisse dans les aigus, <= 6 bandes", bump && cut && bands.size() <= 6,
+               String ((int) bands.size()) + " bande(s)");
+        const auto half = eq::matchCorrection (ref.gridDb (sr), src.gridDb (sr), 0.5);
+        const int i1k = (int) std::round (G::indexOf (1000.0));
+        check ("Intensite 50 % : correction divisee par deux", std::abs (half[(size_t) i1k] - 0.5 * c[(size_t) i1k]) < 0.05,
+               db (half[(size_t) i1k]) + " / " + db (c[(size_t) i1k]));
+    }
+    {
+        // very deep difference: limited to 12 dB
+        const auto notch = eq::design (eq::Bell, 2000, -30, 2, 1, sr);
+        eq::SpectrumAverager ref, src;
+        learn (ref, { notch }, 5); learn (src, {}, 6);
+        const auto c = eq::matchCorrection (ref.gridDb (sr), src.gridDb (sr), 1.0);
+        double minV = 0; for (auto v : c) minV = jmin (minV, v);
+        check ("Ecart extreme (-30 dB) : correction plafonnee a 12 dB", minV >= -12.0001, db (minV));
+    }
+}
+
 // --- CPU: time to process 10 s of stereo audio with a heavy setup, as % of real time ---
 void testCpu()
 {
@@ -1682,6 +1771,7 @@ int main (int argc, char* argv[])
         testPhaseModes();
         testFlatTiltBrickwall();
         testSketch();
+        testMatch();
         testCpu();
     }
     catch (const std::exception& e)

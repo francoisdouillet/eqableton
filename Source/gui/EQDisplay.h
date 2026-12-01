@@ -5,6 +5,8 @@
 #include "DisplayMath.h"
 #include "../BandClipboard.h"
 #include "../dsp/EQSketch.h"
+#include "../dsp/SpectrumMatch.h"
+#include "MatchPanel.h"
 
 // Interactive EQ graph: spectrum, band curves, draggable band nodes.
 //
@@ -51,6 +53,11 @@ public:
     bool isSketchMode() const { return sketchMode; }
     int applySketch (const std::vector<double>& targetDisplayDb);   // replaces all bands, returns how many were created
     void showSketchOverlay (const std::vector<double>& drawnDb);     // developer snapshots: show a drawing
+    int applyBands (const std::vector<eq::SketchBand>& bands);       // replaces all bands with these
+
+    // EQ Match
+    void setMatchOpen (bool open);
+    void setMatchProposal (const std::vector<eq::SketchBand>& bands) { matchProposal = bands; repaint(); }   // developer snapshots
 
     // Analyzer
     void showAnalyzerMenu();
@@ -111,6 +118,18 @@ private:
     juce::TextButton sketchBtn;
     void sketchTo (juce::Point<float> p);
     void drawSketch (juce::Graphics&);
+
+    // EQ Match state: long-term spectra of the reference and of this track
+    MatchPanel matchPanel;
+    juce::TextButton matchBtn;
+    eq::SpectrumAverager matchRef, matchSrc;
+    bool learningRef = false, learningSrc = false;
+    std::vector<double> savedReference;              // reference grid (dB), kept in the project state
+    std::vector<eq::SketchBand> matchProposal;
+    void updateMatchStatus();
+    void proposeMatch();
+    void drawMatchProposal (juce::Graphics&);
+    int matchStatusTick = 0;
 
     // Dynamic correction history (5 s at 30 fps) per band, for the trace at the bottom
     static constexpr int kHistory = 150;

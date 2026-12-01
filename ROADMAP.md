@@ -18,7 +18,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 7 | EQ dynamique | P1 | ✅ 👂 | 137/137 tests ; écoute et branchement sidechain dans Ableton à valider |
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ✅ 👂 | 163/163 tests ; MIDI : via le mapping d'Ableton (voir détail) |
 | 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
-| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch fait ; Spectral Dynamics, EQ Match, coloration à venir |
+| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch et EQ Match faits ; Spectral Dynamics, coloration à venir |
 | 11 | Multi-instances | P3 | ❌ | |
 | 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
 
@@ -139,6 +139,18 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
 
+### EQ Match (01/12/2026) — `Source/dsp/SpectrumMatch.*`, `Source/gui/MatchPanel.*` (section 9.3)
+- 👂 Bouton « Match » (en bas à droite du graphique) → panneau : référence = sidechain (autre piste) ou capture sur cette piste,
+  « Écouter » la référence puis votre son (pendant la lecture), « Proposer », puis « Appliquer » (remplace les bandes, Ctrl+Z) ou « Annuler »
+- ✅ Spectres moyens à long terme (FFT 8192, Hann, 50 % de recouvrement), lissés au 1/3 d'octave
+- ✅ Correction : différence lissée, niveau global retiré (équilibre, pas volume), zones de bruit ignorées, extrêmes < 40 Hz / > 16 kHz atténués,
+  plafond ± 12 dB, intensité 0–100 % ; convertie en bandes par le moteur d'EQ Sketch (nombre max réglable)
+- ✅ Mesuré : même son des deux côtés → correction < 1 dB, aucune bande ; référence passée par Cloche +6 dB / 1 kHz + Shelf −4 dB / 5 kHz
+  → correction retrouvée à 1 dB près, bandes proposées au bon endroit ; intensité 50 % → moitié ; écart de −30 dB plafonné à 12 dB
+- 👂 La proposition s'affiche en pointillés verts avant d'être appliquée ; la référence capturée est enregistrée avec le projet
+- ℹ️ Ne reproduit pas le timbre : seulement l'équilibre moyen des fréquences (comme demandé par le cahier des charges)
+- ❌ Référence = une autre instance de PrismEQ : avec l'étape 11 (multi-instances)
+
 ### EQ Sketch (01/12/2026) — `Source/dsp/EQSketch.*` (section 9.1 du cahier des charges)
 - 👂 Bouton « ✎ Dessiner » (en bas à droite du graphique) : on dessine la courbe voulue, les bandes sont créées au relâchement ;
   le dessin remplace les bandes actuelles (une seule étape d'annulation : Ctrl+Z), Échap ou clic droit pour quitter
@@ -177,7 +189,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Interface redimensionnable, plein écran, échelle réglable | ✅ | menu « Taille » : écran entier, 75 à 150 % |
 | Formes : Bell, Notch, Shelves, Cuts, Band Pass, Tilt, All Pass | ✅ | |
 | Forme Flat Tilt | ✅ | « Tilt plat » : droite en dB/octave à 0,16 dB près (testé, tous modes) |
-| EQ Match (autre instance ou signal externe) | ❌ | étape 10 |
+| EQ Match (autre instance ou signal externe) | 🟡 | signal externe (sidechain) ou capture sur la piste ✅ ; autre instance : étape 11 |
 | Analyseur pré / post / externe, échelle, vitesse, résolution, inclinaison, gel | ✅ | |
 | Détection de collisions | ❌ | étape 11 (entre pistes) |
 | Gain auto et échelle de gain | ✅ | |
@@ -228,3 +240,4 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 - 30/11/2026 — Fonctions rapides Pro-Q 4 : Tilt plat, Brickwall, filtre du détecteur réglable, mesure CPU, échelle de l'interface 75–150 %, état v6 — 199/199 tests.
   Restent (gros chantiers) : EQ Sketch, EQ Match, Spectral dynamics, modes Character, pentes continues, instance list / collisions.
 - 01/12/2026 — EQ Sketch : dessin à la souris → bandes réelles (ajustement prudent, testé sur 6 cas) — 205/205 tests.
+- 01/12/2026 — EQ Match : référence (sidechain ou capture) vs son de la piste, correction lissée et plafonnée, proposition validée par l'utilisateur — 210/210 tests.

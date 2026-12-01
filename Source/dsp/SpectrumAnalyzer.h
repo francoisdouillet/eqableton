@@ -34,6 +34,8 @@ public:
     SpectrumAnalyzer();
 
     void pull (AnalyzerFifo& fifo);
+    // Optional: also receives every pulled block (the queue has a single reader; EQ Match listens here)
+    std::function<void (const float*, int)> tap;
     void push (const float* data, int n);           // feed samples directly (tests)
     void compute (double sampleRate, const AnalyzerSettings& s);
 

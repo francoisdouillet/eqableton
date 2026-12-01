@@ -17,7 +17,118 @@ EQDisplay::EQDisplay (PrismEQProcessor& p) : proc (p)
     sketchBtn.onClick = [this] { setSketchMode (! sketchMode); };
     addAndMakeVisible (sketchBtn);
 
+    // ---- EQ Match ----
+    matchBtn.setButtonText ("Match");
+    matchBtn.setTooltip (u8 ("EQ Match : rapprocher l'équilibre des fréquences de cette piste de celui d'une référence"));
+    matchBtn.setColour (TextButton::buttonOnColourId, Colour (0xff7ed957));
+    matchBtn.setColour (TextButton::textColourOnId, Colour (0xff111318));
+    matchBtn.onClick = [this] { setMatchOpen (! matchPanel.isVisible()); };
+    addAndMakeVisible (matchBtn);
+    addChildComponent (matchPanel);
+
+    // the analyzer queues have a single reader: EQ Match listens to the blocks they deliver
+    pre.tap  = [this] (const float* d, int n)
+    {
+        if (learningSrc) matchSrc.push (d, n);
+        if (learningRef && matchPanel.referenceSource() == 1) matchRef.push (d, n);
+    };
+    side.tap = [this] (const float* d, int n)
+    {
+        if (learningRef && matchPanel.referenceSource() == 0) matchRef.push (d, n);
+    };
+    matchPanel.onLearnReference = [this] (bool on)
+    {
+        if (on) { learningSrc = learningSrc && matchPanel.referenceSource() == 0; matchRef.reset(); }   // one capture at a time on this track
+        else if (matchRef.frames() > 0)
+        {
+            savedReference = matchRef.gridDb (proc.currentSampleRate.load());
+            StringArray s; for (auto v : savedReference) s.add (String (v, 2));
+            proc.apvts.state.setProperty ("matchRef", s.joinIntoString (","), nullptr);   // kept with the project
+        }
+        learningRef = on;
+        updateMatchStatus();
+    };
+    matchPanel.onLearnSource = [this] (bool on)
+    {
+        if (on) { matchSrc.reset(); if (matchPanel.referenceSource() == 1) learningRef = false; }
+        learningSrc = on;
+        updateMatchStatus();
+    };
+    matchPanel.onPropose = [this] { proposeMatch(); };
+    matchPanel.onApply   = [this] { applyBands (matchProposal); matchProposal.clear(); updateMatchStatus(); };
+    matchPanel.onCancel  = [this] { matchProposal.clear(); updateMatchStatus(); repaint(); };
+    matchPanel.onClose   = [this] { setMatchOpen (false); };
+    {
+        StringArray s;
+        s.addTokens (proc.apvts.state.getProperty ("matchRef", "").toString(), ",", "");
+        if (s.size() == eq::SketchGrid::size)
+            for (auto& v : s) savedReference.push_back (v.getDoubleValue());
+    }
+
     startTimerHz (30);
+}
+
+void EQDisplay::setMatchOpen (bool open)
+{
+    matchPanel.setVisible (open);
+    matchBtn.setToggleState (open, dontSendNotification);
+    if (! open)
+    {
+        learningRef = learningSrc = false;
+        matchProposal.clear();
+    }
+    updateMatchStatus();
+    repaint();
+}
+
+void EQDisplay::updateMatchStatus()
+{
+    const double sr = proc.currentSampleRate.load();
+    auto describe = [sr] (const eq::SpectrumAverager& a, bool learning, bool saved)
+    {
+        if (a.frames() > 0) return (learning ? u8 ("écoute… ") : String()) + String (a.seconds (sr), 0) + u8 (" s analysées");
+        if (learning) return u8 ("écoute… (lancez la lecture)");
+        return saved ? u8 ("référence enregistrée") : u8 ("rien d'écouté");
+    };
+    const bool refReady = matchRef.frames() > 0 || ! savedReference.empty();
+    String refText = describe (matchRef, learningRef, ! savedReference.empty());
+    if (learningRef && matchPanel.referenceSource() == 0 && ! proc.sidechainConnected.load()) refText = u8 ("aucun sidechain branché");
+    matchPanel.setLearning (learningRef, learningSrc);
+    matchPanel.setStatus (refText, describe (matchSrc, learningSrc, false),
+                          refReady && matchSrc.frames() > 4, ! matchProposal.empty());
+}
+
+void EQDisplay::proposeMatch()
+{
+    const double sr = proc.currentSampleRate.load();
+    const auto ref = matchRef.frames() > 0 ? matchRef.gridDb (sr) : savedReference;
+    if (ref.empty() || matchSrc.frames() == 0) return;
+    const auto correction = eq::matchCorrection (ref, matchSrc.gridDb (sr), matchPanel.amount());
+    matchProposal = eq::fitSketch (correction, matchPanel.maxBands());
+    updateMatchStatus();
+    repaint();
+}
+
+void EQDisplay::drawMatchProposal (Graphics& g)
+{
+    if (matchProposal.empty()) return;
+    auto a = plotArea();
+    Path p;
+    const int cols = jmax (2, (int) (a.getWidth() / 2.0f));
+    for (int c = 0; c < cols; ++c)
+    {
+        const float x = a.getX() + a.getWidth() * (float) c / (float) (cols - 1);
+        const float y = jlimit (a.getY(), a.getBottom(), gainToY (eq::sketchResponseDb (matchProposal, xToFreq (x))));
+        c == 0 ? p.startNewSubPath (x, y) : p.lineTo (x, y);
+    }
+    Path dashed;
+    const float pattern[] = { 6.0f, 4.0f };
+    PathStrokeType (2.0f).createDashedStroke (dashed, p, pattern, 2);
+    g.setColour (Colour (0xff7ed957));
+    g.fillPath (dashed);
+    g.setFont (Font (FontOptions (11.5f, Font::bold)));
+    g.drawText (u8 ("Proposition EQ Match (") + String ((int) matchProposal.size()) + u8 (" bandes) : Appliquer ou Annuler"),
+                Rectangle<float> (a.getCentreX() - 200.0f, a.getBottom() - 52.0f, 400.0f, 16.0f), Justification::centred);
 }
 
 //==============================================================================
@@ -52,7 +163,11 @@ void EQDisplay::sketchTo (Point<float> p)
 
 int EQDisplay::applySketch (const std::vector<double>& target)
 {
-    const auto fitted = eq::fitSketch (target, 12);
+    return applyBands (eq::fitSketch (target, 12));
+}
+
+int EQDisplay::applyBands (const std::vector<eq::SketchBand>& fitted)
+{
     // replace every band (one undo step: all these edits start within the undo merge window)
     for (int b = 0; b < kNumBands; ++b)
         if (isUsed (b)) setParam (b, "used", 0.0f);
@@ -174,6 +289,8 @@ void EQDisplay::resized()
     axis.x0 = a.getX();
     axis.width = jmax (1.0f, a.getWidth());
     sketchBtn.setBounds (Rectangle<int> ((int) a.getRight() - 112, (int) a.getBottom() - 30, 104, 24));
+    matchBtn.setBounds (sketchBtn.getBounds().translated (-78, 0).withWidth (72));
+    matchPanel.setBounds (Rectangle<int> ((int) a.getX() + 8, (int) a.getY() + 8, matchPanel.getWidth(), matchPanel.getHeight()));
 }
 
 float EQDisplay::freqToX (double f) const  { return (float) axis.toX (f); }
@@ -891,7 +1008,7 @@ bool EQDisplay::keyPressed (const KeyPress& k)
 void EQDisplay::timerCallback()
 {
     const int mode = (int) proc.analyzerMode->load();
-    proc.analyzerActive.store (mode != 0);
+    proc.analyzerActive.store (mode != 0 || learningRef || learningSrc);   // EQ Match needs the audio too
     const double sr = proc.currentSampleRate.load();
     pre.pull (proc.preFifo);
     post.pull (proc.postFifo);
@@ -902,6 +1019,7 @@ void EQDisplay::timerCallback()
     if (mode != 0 && proc.sidechainConnected.load()) side.compute (sr, settings);
 
     // dynamic correction history: keep the strongest value of each band since the last frame
+    if (matchPanel.isVisible() && (learningRef || learningSrc || (getTimerInterval() > 0 && ++matchStatusTick % 10 == 0))) updateMatchStatus();
     historyPos = (historyPos + 1) % kHistory;
     for (int b = 0; b < kNumBands; ++b)
         dynHistory[(size_t) b][(size_t) historyPos] = proc.dynHoldDb[(size_t) b].exchange (0.0f);
@@ -1323,6 +1441,7 @@ void EQDisplay::paint (Graphics& g)
     if (! draggingNodes && ! lassoActive && ! sketchMode) drawPeaks (g);
     drawDynamicTrace (g);
     drawSketch (g);
+    drawMatchProposal (g);
 
     if (lassoActive)
     {

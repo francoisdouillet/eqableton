@@ -45,11 +45,13 @@ set(PRISMEQ_SOURCES
     Source/dsp/EQBand.cpp
     Source/dsp/PhaseFIR.cpp
     Source/dsp/EQSketch.cpp
+    Source/dsp/SpectrumMatch.cpp
     Source/gui/PrismLookAndFeel.cpp
     Source/dsp/SpectrumAnalyzer.cpp
     Source/gui/EQDisplay.cpp
     Source/gui/BandPanel.cpp
-    Source/gui/LevelMeter.cpp)
+    Source/gui/LevelMeter.cpp
+    Source/gui/MatchPanel.cpp)
 target_sources(PrismEQ PRIVATE ${PRISMEQ_SOURCES})
 
 target_compile_definitions(PrismEQ PUBLIC
@@ -75,7 +77,7 @@ target_link_libraries(PrismEQ
 option(PRISMEQ_BUILD_TESTS "Build the PrismEQTests acceptance test host" ON)
 if (PRISMEQ_BUILD_TESTS)
     juce_add_console_app(PrismEQTests PRODUCT_NAME "PrismEQTests")
-    target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp Source/dsp/SpectrumAnalyzer.cpp Source/PresetManager.cpp Source/dsp/PhaseFIR.cpp Source/dsp/EQSketch.cpp)
+    target_sources(PrismEQTests PRIVATE Tests/PluginTests.cpp Source/dsp/SpectrumAnalyzer.cpp Source/PresetManager.cpp Source/dsp/PhaseFIR.cpp Source/dsp/EQSketch.cpp Source/dsp/SpectrumMatch.cpp)
     target_compile_definitions(PrismEQTests PRIVATE
         JUCE_PLUGINHOST_VST3=1
         JUCE_MODAL_LOOPS_PERMITTED=1
