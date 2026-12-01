@@ -17,6 +17,7 @@ const juce::StringArray& detectNames();   // dynamic detection: peak / RMS
 const juce::StringArray& sourceNames();   // dynamic trigger: own track / external sidechain
 const juce::StringArray& phaseModeNames(); // zero latency / natural / linear
 const juce::StringArray& linearResNames(); // linear-phase FIR length (latency = half of it)
+const juce::StringArray& characterNames(); // Clean / Gentle / Warm coloration
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 

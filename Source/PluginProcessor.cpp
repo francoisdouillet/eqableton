@@ -25,6 +25,7 @@ PrismEQProcessor::PrismEQProcessor()
     bypassParam  = apvts.getParameter ("bypass");
     autoGain     = apvts.getRawParameterValue ("autogain");
     invert       = apvts.getRawParameterValue ("invert");
+    characterMode = apvts.getRawParameterValue ("character");
     // zero added latency, efficient for long kernels (head of 256 samples, rest in larger partitions)
     convDirect = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 1024 }, convQueue);
     convCross  = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 1024 }, convQueue);
@@ -243,6 +244,8 @@ void PrismEQProcessor::prepareToPlay (double sampleRate, int)
     for (auto& b : bands) b.prepare (sr);
     solo.prepare (sr);
     spectral.prepare (sr);
+    character.prepare (sr, kMaxChunk);
+    charRef.setSize (2, kMaxChunk);
     dry.setSize (2, kMaxChunk);
 
     // phase engine: load the kernels for the current settings, then prepare (makes them active)
@@ -484,6 +487,17 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
             sb.external = p.src->load() > 0.5f;
         }
         spectral.process (L, R, scL, scR, n, specBands);
+    }
+
+    // Character: analog-style coloration of what the EQ changed. Reference = the input after the
+    // input gain, delayed like the processed signal (an approximate reference only changes how much
+    // coloration there is, never the EQ itself: only the saturation error is added).
+    {
+        const float ig = inSmooth.getCurrentValue();
+        for (int ch = 0; ch < nch; ++ch)
+            FloatVectorOperations::multiply (charRef.getWritePointer (ch), dry.getReadPointer (ch), ig, n);
+        character.process (L, R, charRef.getReadPointer (0), R != nullptr ? charRef.getReadPointer (1) : nullptr, n,
+                           (int) characterMode->load());
     }
 
     // Solo: listen to the region of one band (crossfaded in / out)

@@ -20,6 +20,7 @@
 #include "../Source/dsp/EQSketch.h"
 #include "../Source/dsp/SpectrumMatch.h"
 #include "../Source/dsp/SpectralDynamics.h"
+#include "../Source/dsp/Character.h"
 
 using namespace juce;
 
@@ -230,7 +231,7 @@ void testLoad()
     check ("Nom du plugin = PrismEQ", r.p->getName() == "PrismEQ", r.p->getName());
     // 6 global + 24 x 10 band parameters; our own "Bypass" is the host bypass (no extra wrapper parameter)
     const auto& ps = r.p->getParameters();
-    check ("467 parametres exposes a l'hote (10 globaux + 24 x 19 + 1 programme)", ps.size() == 467, String (ps.size()));
+    check ("468 parametres exposes a l'hote (11 globaux + 24 x 19 + 1 programme)", ps.size() == 468, String (ps.size()));
     auto* bypass = r.p->getBypassParameter();
     check ("Le bypass de l'hote est le parametre Bypass de PrismEQ", bypass != nullptr && bypass->getName (64) == "Bypass",
            bypass != nullptr ? bypass->getName (64) : String ("aucun"));
@@ -455,7 +456,7 @@ void testState()
         MemoryBlock inner;
         if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
         auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
-        check ("L'etat sauvegarde porte un numero de version (7)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 7,
+        check ("L'etat sauvegarde porte un numero de version (8)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 8,
                xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
 
         // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
@@ -499,7 +500,7 @@ void testState()
         {
             if (mismatches++ == 0) first = params[i]->getName (64) + " " + String (values[(size_t) i]) + " -> " + String (params[i]->getValue());
         }
-    check ("Les 467 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
+    check ("Les 468 parametres sont restaures a l'identique", mismatches == 0, mismatches == 0 ? String ("taille " + String ((int) state.getSize()) + " octets") : String (mismatches) + " differences, ex. " + first);
 }
 
 void testTextEntry()
@@ -1393,6 +1394,162 @@ void testSpectralModule()
     }
 }
 
+// --- Character module (coloration of the EQ correction), synthetic signals ---
+void testCharacterModule()
+{
+    section ("Modes Character (module) : propre, harmoniques, niveau, repliement, continu, bascule");
+    const double sr = 48000;
+    using CH = eq::Character;
+    // ref = sine of `amp`; processed = ref * `boost` (what a bell centred on the tone does): correction = ref * (boost - 1)
+    struct Out { std::vector<float> ref, out; };
+    auto run = [sr] (int mode, double f, double amp, double boost, double seconds, int switchAt = -1, int modeBefore = 0)
+    {
+        CH c; c.prepare (sr, 512);
+        const int n = (int) (sr * seconds);
+        Out o { std::vector<float> ((size_t) n), std::vector<float> ((size_t) n) };
+        for (int i = 0; i < n; ++i)
+        {
+            o.ref[(size_t) i] = (float) (amp * std::sin (2.0 * MathConstants<double>::pi * f * i / sr));
+            o.out[(size_t) i] = (float) (o.ref[(size_t) i] * boost);
+        }
+        for (int p = 0; p < n; p += 512)
+            c.process (o.out.data() + p, nullptr, o.ref.data() + p, nullptr, jmin (512, n - p), (switchAt >= 0 && p < switchAt) ? modeBefore : mode);
+        return o;
+    };
+    // level of a frequency relative to the fundamental of the output (last second)
+    auto rel = [sr] (const Out& o, double f, double fund)
+    {
+        const int n = (int) o.out.size(), seg = (int) sr;
+        return 20.0 * std::log10 (jmax (1e-12, toneAmp (o.out.data() + n - seg, seg, f, sr)) / toneAmp (o.out.data() + n - seg, seg, fund, sr));
+    };
+
+    {
+        auto o = run (CH::Clean, 1000, 0.5, 2.0, 0.5);
+        bool same = true;
+        for (size_t i = 0; i < o.out.size(); ++i) same = same && o.out[i] == o.ref[i] * 2.0f;
+        check ("Propre : signal strictement inchange", same);
+    }
+    {
+        auto o = run (CH::Warm, 1000, 0.5, 1.0, 0.5);   // EQ that does nothing
+        float maxDiff = 0;
+        for (size_t i = 0; i < o.out.size(); ++i) maxDiff = jmax (maxDiff, std::abs (o.out[i] - o.ref[i]));
+        check ("Chaud sur un EQ neutre : aucune coloration (rien a colorer)", maxDiff < 1e-6f, "ecart " + String (maxDiff));
+    }
+    double gentleH3 = 0, warmH2 = 0;
+    {
+        auto o = run (CH::Gentle, 1000, 0.5, 2.0, 2.0);   // -6 dBFS tone, +6 dB boost
+        gentleH3 = rel (o, 3000, 1000);
+        const double h2 = rel (o, 2000, 1000);
+        check ("Doux (-6 dBFS, +6 dB) : harmonique 3 legere (entre -55 et -30 dB)", gentleH3 > -55 && gentleH3 < -30, db (gentleH3));
+        check ("Doux : pas d'harmonique paire (H2 < -90 dB)", h2 < -90, db (h2));
+    }
+    {
+        auto o = run (CH::Warm, 1000, 0.5, 2.0, 2.0);
+        warmH2 = rel (o, 2000, 1000);
+        const double h3 = rel (o, 3000, 1000);
+        check ("Chaud : harmonique 2 presente (entre -50 et -20 dB)", warmH2 > -50 && warmH2 < -20, db (warmH2));
+        check ("Chaud : plus d'harmonique 3 que Doux", h3 > gentleH3 + 3, db (h3) + " vs " + db (gentleH3));
+        const int n = (int) o.out.size(), seg = (int) sr;
+        double mean = 0; for (int i = n - seg; i < n; ++i) mean += o.out[(size_t) i];
+        mean /= seg;
+        check ("Chaud : pas de composante continue ajoutee", std::abs (mean) < 1e-4, String (mean, 6));
+        const double fund = 20.0 * std::log10 (toneAmp (o.out.data() + n - seg, seg, 1000, sr) / 1.0);
+        check ("Chaud a 0 dBFS crete : legere compression de la correction (< 1 dB, comme en analogique)", std::abs (fund) < 1.0, db (fund));
+    }
+    {
+        auto o = run (CH::Warm, 1000, 0.5 * std::pow (10.0, -24.0 / 20.0), 2.0, 2.0);   // 24 dB quieter
+        const double h2 = rel (o, 2000, 1000);
+        check ("Chaud a -30 dBFS : coloration bien plus faible qu'a -6 dBFS (> 18 dB de moins)", h2 < warmH2 - 18, db (h2) + " vs " + db (warmH2));
+        const int n = (int) o.out.size(), seg = (int) sr;
+        const double fund = 20.0 * std::log10 (toneAmp (o.out.data() + n - seg, seg, 1000, sr) / (2.0 * 0.5 * std::pow (10.0, -24.0 / 20.0)));
+        check ("Chaud a -30 dBFS : correction intacte (< 0.05 dB)", std::abs (fund) < 0.05, db (fund));
+    }
+    {
+        // 10 kHz: harmonics above Nyquist must not fold back into the audio band
+        auto o = run (CH::Warm, 10000, 0.5, 2.0, 2.0);
+        const double h2 = rel (o, 20000, 10000), alias3 = rel (o, 48000 - 30000, 10000), alias4 = rel (o, 48000 - 40000, 10000);
+        check ("Chaud a 10 kHz : repliement (18 et 8 kHz) au moins 30 dB sous l'harmonique 2 (20 kHz)", jmax (alias3, alias4) < h2 - 30,
+               "H2 " + db (h2) + " / replis " + db (alias3) + ", " + db (alias4));
+    }
+    {
+        const int at = 24064;
+        auto o = run (CH::Warm, 1000, 0.25, 2.0, 1.0, at, CH::Clean);
+        AudioBuffer<float> b (1, (int) o.out.size());
+        b.copyFrom (0, 0, o.out.data(), (int) o.out.size());
+        const double k = clickRatio (b, 0, at - 480, at + 4800, 2.0 * MathConstants<double>::pi * 1000.0 / sr);
+        check ("Bascule Propre -> Chaud pendant la lecture : pas de clic", k < 1.5, String (k, 2));
+    }
+}
+
+// --- Character on the hosted VST3 ---
+void testCharacterHosted()
+{
+    section ("Modes Character sur le VST3 (EQ neutre, Cloche +6 dB, alignement en phase lineaire)");
+    auto setChar = [] (Rig& r, int m) { r.param ("Caractere")->setValueNotifyingHost ((float) m / 2.0f); };
+    // 1 kHz at -12 dBFS for 2 s; returns fundamental gain (dB) and H2 / H3 relative to it
+    auto measure = [] (Rig& r, double& fund, double& h2, double& h3)
+    {
+        const int n = (int) (r.sr * 2.0), seg = (int) r.sr;
+        AudioBuffer<float> io (2, n);
+        for (int i = 0; i < n; ++i) for (int c = 0; c < 2; ++c) io.setSample (c, i, 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / r.sr));
+        r.run (io);
+        const float* x = io.getReadPointer (0) + n - seg;
+        const double f = toneAmp (x, seg, 1000, r.sr);
+        fund = 20.0 * std::log10 (f / 0.25);
+        h2 = 20.0 * std::log10 (jmax (1e-12, toneAmp (x, seg, 2000, r.sr)) / f);
+        h3 = 20.0 * std::log10 (jmax (1e-12, toneAmp (x, seg, 3000, r.sr)) / f);
+    };
+    {
+        Rig r (48000, 512);
+        setChar (r, 2);
+        r.settle (0.2);
+        const int n = 24000;
+        AudioBuffer<float> io (2, n), ref (2, n);
+        Random rnd (5);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) { const float v = rnd.nextFloat() - 0.5f; io.setSample (c, i, v); ref.setSample (c, i, v); }
+        r.run (io);
+        float maxDiff = 0;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) maxDiff = jmax (maxDiff, std::abs (io.getSample (c, i) - ref.getSample (c, i)));
+        check ("Chaud sans aucune bande : son strictement inchange", maxDiff < 1e-6f, "ecart " + String (maxDiff));
+    }
+    double h2Zero = 0;
+    {
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1);
+        double f, h2, h3;
+        measure (r, f, h2, h3);
+        check ("Propre (defaut) : Cloche +6 dB sans harmoniques", h2 < -100 && h3 < -100, db (h2) + " / " + db (h3));
+        setChar (r, 2);
+        measure (r, f, h2, h3);
+        h2Zero = h2;
+        check ("Chaud : harmonique 2 ajoutee (entre -60 et -25 dB)", h2 > -60 && h2 < -25, db (h2));
+        check ("Chaud : gain de la Cloche respecte (+6 dB a 0.3 dB pres)", std::abs (f - 6.0) < 0.3, db (f));
+        check ("Chaud : aucune latence ajoutee", r.p->getLatencySamples() == 0, String (r.p->getLatencySamples()));
+        setChar (r, 1);
+        measure (r, f, h2, h3);
+        check ("Doux : harmonique 3 seulement (H2 < -90 dB, H3 entre -80 et -35 dB)", h2 < -90 && h3 > -80 && h3 < -35, db (h2) + " / " + db (h3));
+    }
+    {
+        // in linear phase the reference must be delayed exactly like the sound, or everything would be "corrected"
+        Rig r (48000, 512);
+        r.band (0, eq::Bell, 1000, 6, 1);
+        setChar (r, 2);
+        setPhaseMode (r, 2);
+        double f, h2, h3;
+        measure (r, f, h2, h3);
+        check ("Chaud + phase lineaire : meme coloration qu'en zero latence (a 3 dB pres)", std::abs (h2 - h2Zero) < 3.0, db (h2) + " vs " + db (h2Zero));
+        check ("Chaud + phase lineaire : gain +6 dB respecte, latence inchangee (4096)", std::abs (f - 6.0) < 0.3 && r.p->getLatencySamples() == 4096,
+               db (f) + ", " + String (r.p->getLatencySamples()));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::Bell, 1000, 6, 1);
+        r.settle (0.2);
+        const double k = clickTest (r, [&] { setChar (r, 2); });
+        check ("Passage en Chaud pendant la lecture : pas de clic", k < 1.5, String (k, 2));
+    }
+}
+
 // --- Spectral dynamics on the hosted VST3 ---
 void testSpectralHosted()
 {
@@ -1955,6 +2112,8 @@ int main (int argc, char* argv[])
         testMatch();
         testSpectralModule();
         testSpectralHosted();
+        testCharacterModule();
+        testCharacterHosted();
         testCpu();
     }
     catch (const std::exception& e)

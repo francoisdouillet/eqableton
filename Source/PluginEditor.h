@@ -57,9 +57,9 @@ private:
     juce::Label inLabel, outLabel, scaleLabel;
     juce::ToggleButton bypassBtn, autoGainBtn, invertBtn;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoGainAtt, invertAtt;
-    juce::ComboBox phaseBox, resBox;
+    juce::ComboBox phaseBox, resBox, charBox;
     juce::Label latencyLabel;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> phaseAtt, resAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> phaseAtt, resAtt, charAtt;
     juce::TextButton enlargeBtn, freezeBtn, analyzerSettingsBtn, presetBtn;
     juce::Rectangle<int> sizeBeforeEnlarge;
 

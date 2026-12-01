@@ -109,6 +109,18 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     phaseAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "phasemode", phaseBox);
     resAtt   = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "linres", resBox);
 
+    // ---- character (coloration) ----
+    for (int i = 0; i < params::characterNames().size(); ++i)   // same order as the parameter
+        charBox.addItem (u8 ("Caractère : ") + params::characterNames()[i], i + 1);
+    charBox.setTooltip (u8 ("Caractère : couleur analogique de la correction.\n"
+                            "Propre : aucune coloration.\n"
+                            "Doux : légères harmoniques impaires, discrètes.\n"
+                            "Chaud : plus d'harmoniques, dont des paires (son plus rond et plus dense).\n"
+                            "Seul ce que l'EQ ajoute ou retire est coloré : une bande à 0 dB reste propre. "
+                            "La couleur augmente avec la correction et le niveau. Aucun retard ajouté."));
+    content.addAndMakeVisible (charBox);
+    charAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "character", charBox);
+
     // ---- workflow: presets, undo / redo, A/B ----
     presetBtn.setTooltip (u8 ("Presets d'usine et presets personnels : charger, enregistrer, renommer, supprimer"));
     presetBtn.onClick = [this] { showPresetMenu(); };
@@ -400,6 +412,8 @@ void PrismEQEditor::layoutContent()
     bypassBtn.setBounds (top.removeFromRight (80));
     top.removeFromRight (6);
     enlargeBtn.setBounds (top.removeFromRight (80));
+    top.removeFromRight (12);
+    charBox.setBounds (top.removeFromRight (156));
 
     auto bottom = r.removeFromBottom (176).reduced (10, 8);
     auto globals = bottom.removeFromRight (240);

@@ -18,7 +18,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 7 | EQ dynamique | P1 | ✅ 👂 | 137/137 tests ; écoute et branchement sidechain dans Ableton à valider |
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ✅ 👂 | 163/163 tests ; MIDI : via le mapping d'Ableton (voir détail) |
 | 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
-| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch, EQ Match faits ; Spectral Dynamics fait (👂 écoute à valider) ; coloration à venir |
+| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch, EQ Match faits ; Spectral Dynamics et coloration (Caractère) faits, 👂 écoute à valider |
 | 11 | Multi-instances | P3 | ❌ | |
 | 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
 
@@ -139,6 +139,19 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
 
+### Caractère — coloration analogique (01/12/2026) — `Source/dsp/Character.*`
+- 👂 **Écoute à valider.** Menu « Caractère » dans la barre du haut : Propre (défaut) / Doux / Chaud ; réglage global, automatisable
+- ✅ Principe (conception propre à PrismEQ) : seule la **correction** de l'EQ (son traité − son d'origine, alignés dans le temps) passe
+  dans une saturation douce ; seule l'erreur de saturation (harmoniques) est ajoutée, après suréchantillonnage ×2 et filtre anti-continu.
+  Une bande à 0 dB ou un EQ vide reste donc parfaitement propre ; la couleur grandit avec la correction et le niveau. Aucune latence.
+- ✅ Mesuré (module) : Propre = inchangé au bit près ; Chaud sur EQ neutre : écart 0 ; Doux (−6 dBFS, +6 dB) : H3 −44 dB, pas de H2 ;
+  Chaud : H2 −35 dB, H3 −34 dB, pas de continu ; 24 dB plus bas → H2 −56 dB et correction intacte ; repliement à 10 kHz : −93 dB ;
+  bascule sans clic. À 0 dBFS crête, Chaud comprime la correction de 0,5 dB (effet voulu, comme en analogique)
+- ✅ Mesuré (VST3) : Cloche +6 dB à −12 dBFS → Chaud H2 −39 dB, gain 5,85 dB ; Doux : H3 −56 dB ; identique en phase linéaire
+  (référence bien alignée, latence inchangée) ; passage en Chaud pendant la lecture sans clic
+- ℹ️ Limites : une bande Passe-tout en zéro latence est aussi colorée (son déphasage compte comme une correction) ;
+  coût CPU du suréchantillonnage non mesuré séparément (faible attendu)
+
 ### Spectral dynamics (01/12/2026) — `Source/dsp/SpectralDynamics.*` (section 9.2 du cahier des charges)
 - 👂 **Non déclaré prêt : test d'écoute à faire.** Activation : bande dynamique → menu Détection → « Spectral » ;
   « Filtre détecteur… » règle la zone traitée (Auto = la bande elle-même) et l'« Intensité spectrale » (0–100 %)
@@ -197,7 +210,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Grand affichage interactif, sélection multiple | ✅ | |
 | M/S et L/R par bande | ✅ | |
 | Zéro latence / Naturelle / Linéaire (latence réglable) | ✅ | étape 9 |
-| Modes Character (Gentle, Warm) | ❌ | étape 10 (coloration) |
+| Modes Character (Gentle, Warm) | 🟡 | 👂 « Caractère » Propre / Doux / Chaud, fait et mesuré, écoute à valider ; conception différente (seule la correction est colorée) |
 | Spectrum Grab | ✅ | |
 | Interface redimensionnable, plein écran, échelle réglable | ✅ | menu « Taille » : écran entier, 75 à 150 % |
 | Formes : Bell, Notch, Shelves, Cuts, Band Pass, Tilt, All Pass | ✅ | |
@@ -227,7 +240,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
 ## À noter
-- Paramètres : 10 globaux + 24 × 19 = 466 (+ 1 « programme ») ; état version 7. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Paramètres : 11 globaux + 24 × 19 = 467 (+ 1 « programme ») ; état version 8. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
 - Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
 
 ## Commandes
@@ -255,3 +268,4 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 - 01/12/2026 — EQ Match : référence (sidechain ou capture) vs son de la piste, correction lissée et plafonnée, proposition validée par l'utilisateur — 210/210 tests.
 - 01/12/2026 — Spectral dynamics : 3ᵉ mode de détection « Spectral » (correction fréquence par fréquence), intensité, affichage corail, état v7 — 224/224 tests.
   Corrigés en route : réduction à 65 % de la cible (lobe de la fenêtre → niveau pris sur ±2 cases) ; clic à l'activation (la correction classique retombe en douceur).
+- 01/12/2026 — Caractère (modes Character) : Propre / Doux / Chaud, coloration de la seule correction, suréchantillonnée, état v8 — 245/245 tests.

@@ -65,6 +65,12 @@ const StringArray& linearResNames()
     return t;
 }
 
+const StringArray& characterNames()
+{
+    static const StringArray t { "Propre", "Doux", "Chaud" };   // eq::Character::Mode order
+    return t;
+}
+
 const StringArray& typeNames()
 {
     static const StringArray t { String::fromUTF8 ("Cloche"), String::fromUTF8 ("Shelf grave"), String::fromUTF8 ("Coupe-bas"),
@@ -106,6 +112,8 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
     // Added in state version 5
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "phasemode", 5 }, "Mode de phase", phaseModeNames(), 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "linres", 5 }, "Resolution phase lineaire", linearResNames(), 1));
+    // Added in state version 8: analog-style coloration of the EQ correction
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "character", 8 }, "Caractere", characterNames(), 0));
 
     for (int b = 0; b < kNumBands; ++b)
     {

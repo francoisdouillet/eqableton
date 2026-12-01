@@ -9,6 +9,7 @@
 #include "dsp/PhaseFIR.h"
 #include "dsp/DelayLine.h"
 #include "dsp/SpectralDynamics.h"
+#include "dsp/Character.h"
 #include <juce_dsp/juce_dsp.h>
 #include "PresetManager.h"
 #include "UndoHistory.h"
@@ -25,7 +26,8 @@ public:
     //  5 = "phasemode" (zero latency / natural / linear) and "linres" parameters
     //  6 = per-band detector filter (scauto, scfreq, scq); Flat Tilt type, Brickwall slope
     //  7 = spectral dynamics ("Spectral" detection choice, "specint" intensity)
-    static constexpr int kStateVersion = 7;
+    //  8 = "character" parameter (Clean / Gentle / Warm coloration)
+    static constexpr int kStateVersion = 8;
 
     PrismEQProcessor();
     ~PrismEQProcessor() override;
@@ -189,6 +191,9 @@ private:
     void resetToDefaults();
     std::array<eq::EQBand, kNumBands> bands;
     eq::BandSolo solo;
+    eq::Character character;                 // "Caractere": coloration of the EQ correction
+    juce::AudioBuffer<float> charRef;        // its reference: the input, aligned with the processed signal
+    std::atomic<float>* characterMode = nullptr;
     double sr = 44100.0;
     juce::SmoothedValue<float> outSmooth, inSmooth;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassMix;  // 0 = processed, 1 = dry
