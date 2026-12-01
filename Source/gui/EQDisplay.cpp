@@ -8,7 +8,114 @@ EQDisplay::EQDisplay (PrismEQProcessor& p) : proc (p)
 {
     setWantsKeyboardFocus (true);
     proc.analyzerActive.store (true);
+
+    sketchBtn.setButtonText (u8 ("✎ Dessiner"));
+    sketchBtn.setTooltip (u8 ("EQ Sketch : dessinez la courbe voulue, les bandes sont créées automatiquement "
+                              "(remplace les bandes actuelles ; Ctrl+Z pour annuler)"));
+    sketchBtn.setColour (TextButton::buttonOnColourId, Colour (0xffff9f43));
+    sketchBtn.setColour (TextButton::textColourOnId, Colour (0xff111318));
+    sketchBtn.onClick = [this] { setSketchMode (! sketchMode); };
+    addAndMakeVisible (sketchBtn);
+
     startTimerHz (30);
+}
+
+//==============================================================================
+// EQ Sketch
+
+void EQDisplay::setSketchMode (bool on)
+{
+    sketchMode = on;
+    sketching = false;
+    sketchBtn.setToggleState (on, dontSendNotification);
+    std::fill (sketchDrawn.begin(), sketchDrawn.end(), false);
+    setMouseCursor (on ? MouseCursor::CrosshairCursor : MouseCursor::NormalCursor);
+    repaint();
+}
+
+// Records the drawn gain (display dB) on every grid point between the previous and this mouse position.
+void EQDisplay::sketchTo (Point<float> p)
+{
+    using G = eq::SketchGrid;
+    const double i0 = G::indexOf (xToFreq (lastSketchPoint.x)), i1 = G::indexOf (xToFreq (p.x));
+    const double g0 = yToGain (lastSketchPoint.y), g1 = yToGain (p.y);
+    const int lo = jlimit (0, G::size - 1, (int) std::floor (jmin (i0, i1))), hi = jlimit (0, G::size - 1, (int) std::ceil (jmax (i0, i1)));
+    for (int i = lo; i <= hi; ++i)
+    {
+        const double t = std::abs (i1 - i0) < 1e-9 ? 1.0 : jlimit (0.0, 1.0, (i - i0) / (i1 - i0));
+        sketchDb[(size_t) i] = g0 + (g1 - g0) * t;
+        sketchDrawn[(size_t) i] = true;
+    }
+    lastSketchPoint = p;
+    repaint();
+}
+
+int EQDisplay::applySketch (const std::vector<double>& target)
+{
+    const auto fitted = eq::fitSketch (target, 12);
+    // replace every band (one undo step: all these edits start within the undo merge window)
+    for (int b = 0; b < kNumBands; ++b)
+        if (isUsed (b)) setParam (b, "used", 0.0f);
+    if (proc.soloBand.load() >= 0) proc.soloBand.store (-1);
+
+    const float sc = proc.gainScale->load() * 0.01f;
+    int created = 0;
+    for (const auto& fb : fitted)
+    {
+        const int b = created;
+        if (b >= kNumBands) break;
+        setParam (b, "type", (float) fb.type);
+        setParam (b, "freq", (float) jlimit (10.0, 30000.0, fb.freq));
+        setParam (b, "gain", (float) jlimit (-30.0, 30.0, sc > 0.001f ? fb.gainDb / sc : 0.0));
+        setParam (b, "q", (float) fb.q);
+        setParam (b, "slope", 1.0f);
+        setParam (b, "stereo", 0.0f);
+        setParam (b, "dynon", 0.0f);
+        setParam (b, "on", 1.0f);
+        setParam (b, "used", 1.0f);
+        ++created;
+    }
+    selectOnly (-1);
+    repaint();
+    return created;
+}
+
+void EQDisplay::showSketchOverlay (const std::vector<double>& drawnDb)
+{
+    sketchMode = true;
+    for (int i = 0; i < eq::SketchGrid::size && i < (int) drawnDb.size(); ++i)
+    {
+        sketchDb[(size_t) i] = drawnDb[(size_t) i];
+        sketchDrawn[(size_t) i] = true;
+    }
+    repaint();
+}
+
+void EQDisplay::drawSketch (Graphics& g)
+{
+    if (! sketchMode) return;
+    auto a = plotArea();
+    g.setColour (Colour (0xffff9f43).withAlpha (0.08f));
+    g.fillRect (a);
+
+    Path p;
+    bool started = false;
+    for (int i = 0; i < eq::SketchGrid::size; ++i)
+    {
+        if (! sketchDrawn[(size_t) i]) { started = false; continue; }
+        const Point<float> pt (freqToX (eq::SketchGrid::freqAt (i)), gainToY (sketchDb[(size_t) i]));
+        if (! started) { p.startNewSubPath (pt); started = true; } else p.lineTo (pt);
+    }
+    g.setColour (Colour (0xffff9f43));
+    g.strokePath (p, PathStrokeType (3.0f, PathStrokeType::curved, PathStrokeType::rounded));
+
+    auto banner = Rectangle<float> (a.getCentreX() - 300.0f, a.getY() + 30.0f, 600.0f, 22.0f);
+    g.setColour (Colour (0xe0101216));
+    g.fillRoundedRectangle (banner, 4.0f);
+    g.setColour (Colour (0xffff9f43));
+    g.setFont (Font (FontOptions (12.0f, Font::bold)));
+    g.drawText (u8 ("EQ Sketch : dessinez la courbe de gauche à droite, relâchez pour créer les bandes  •  Échap : quitter"),
+                banner, Justification::centred);
 }
 
 EQDisplay::~EQDisplay()
@@ -66,6 +173,7 @@ void EQDisplay::resized()
     auto a = plotArea();
     axis.x0 = a.getX();
     axis.width = jmax (1.0f, a.getWidth());
+    sketchBtn.setBounds (Rectangle<int> ((int) a.getRight() - 112, (int) a.getBottom() - 30, 104, 24));
 }
 
 float EQDisplay::freqToX (double f) const  { return (float) axis.toX (f); }
@@ -512,6 +620,15 @@ void EQDisplay::showBandMenu (int b)
 void EQDisplay::mouseDown (const MouseEvent& e)
 {
     grabKeyboardFocus();
+    if (sketchMode)
+    {
+        if (e.mods.isPopupMenu()) { setSketchMode (false); return; }
+        std::fill (sketchDrawn.begin(), sketchDrawn.end(), false);
+        sketching = true;
+        lastSketchPoint = e.position;
+        sketchTo (e.position);
+        return;
+    }
     const int hit = hitNode (e.position);
     const bool ctrl = e.mods.isCommandDown();
 
@@ -584,6 +701,7 @@ void EQDisplay::mouseDown (const MouseEvent& e)
 void EQDisplay::mouseDrag (const MouseEvent& e)
 {
     mousePos = e.position;
+    if (sketching) { sketchTo (e.position.withX (jlimit (plotArea().getX(), plotArea().getRight(), e.position.x))); return; }
 
     if (lassoActive)
     {
@@ -623,6 +741,31 @@ void EQDisplay::mouseDrag (const MouseEvent& e)
 
 void EQDisplay::mouseUp (const MouseEvent& e)
 {
+    if (sketching)
+    {
+        sketching = false;
+        // target: the drawn part (gaps between drawn points interpolated), 0 dB outside it
+        using G = eq::SketchGrid;
+        int first = -1, last = -1;
+        for (int i = 0; i < G::size; ++i) if (sketchDrawn[(size_t) i]) { if (first < 0) first = i; last = i; }
+        if (first >= 0 && last - first >= 2)
+        {
+            std::vector<double> target ((size_t) G::size, 0.0);
+            int prev = first;
+            for (int i = first; i <= last; ++i)
+            {
+                if (sketchDrawn[(size_t) i]) { target[(size_t) i] = sketchDb[(size_t) i]; prev = i; continue; }
+                int next = i;
+                while (next <= last && ! sketchDrawn[(size_t) next]) ++next;
+                const double t = (i - prev) / (double) (next - prev);
+                target[(size_t) i] = sketchDb[(size_t) prev] + (sketchDb[(size_t) next] - sketchDb[(size_t) prev]) * t;
+            }
+            applySketch (target);
+        }
+        setSketchMode (false);
+        return;
+    }
+
     if (draggingNodes)
     {
         for (int b = 0; b < kNumBands; ++b)
@@ -736,6 +879,7 @@ bool EQDisplay::keyPressed (const KeyPress& k)
     }
     if (k == KeyPress::escapeKey)
     {
+        if (sketchMode) { setSketchMode (false); return true; }
         selectOnly (-1);
         return true;
     }
@@ -1176,8 +1320,9 @@ void EQDisplay::paint (Graphics& g)
         }
     }
 
-    if (! draggingNodes && ! lassoActive) drawPeaks (g);
+    if (! draggingNodes && ! lassoActive && ! sketchMode) drawPeaks (g);
     drawDynamicTrace (g);
+    drawSketch (g);
 
     if (lassoActive)
     {

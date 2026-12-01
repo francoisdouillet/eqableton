@@ -133,7 +133,23 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     const float s = uiScalePercent() / 100.0f;
     setResizeLimits (roundToInt (1000 * s), roundToInt (560 * s), roundToInt (2400 * s), roundToInt (1500 * s));
     setSize (roundToInt (1240 * s), roundToInt (700 * s));
-    devSnapshot = std::make_unique<DevSnapshot> (*this, p, [this] { display.selectOnly (2); });
+    devSnapshot = std::make_unique<DevSnapshot> (*this, p, [this]
+    {
+        display.selectOnly (2);
+        // developer snapshot of EQ Sketch: a "drawn" curve and the bands created from it
+        if (SystemStats::getEnvironmentVariable ("PRISMEQ_SNAPSHOT_SKETCH", {}).isNotEmpty())
+        {
+            std::vector<double> t ((size_t) eq::SketchGrid::size);
+            for (int i = 0; i < eq::SketchGrid::size; ++i)
+            {
+                const double f = eq::SketchGrid::freqAt (i), a = std::log2 (f / 300.0), b = std::log2 (f / 3000.0);
+                t[(size_t) i] = 5.0 * std::exp (-a * a / 0.18) - 4.0 * std::exp (-b * b / 0.12)
+                              + eq::analogMagnitudeDb (eq::HighShelf, 9000, 3, 0.71, 1, f) + 0.6 * std::sin (i * 1.7);   // shaky hand
+            }
+            display.applySketch (t);
+            display.showSketchOverlay (t);
+        }
+    });
     startTimerHz (10);
 }
 

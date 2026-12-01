@@ -4,6 +4,7 @@
 #include "../dsp/SpectrumAnalyzer.h"
 #include "DisplayMath.h"
 #include "../BandClipboard.h"
+#include "../dsp/EQSketch.h"
 
 // Interactive EQ graph: spectrum, band curves, draggable band nodes.
 //
@@ -44,6 +45,12 @@ public:
     // Copy / paste bands through the system clipboard (works between instances)
     int copySelected();      // returns how many bands were copied
     int pasteBands();        // returns how many bands were pasted (free slots only)
+
+    // EQ Sketch: draw the wanted curve, bands are created when the mouse is released
+    void setSketchMode (bool on);
+    bool isSketchMode() const { return sketchMode; }
+    int applySketch (const std::vector<double>& targetDisplayDb);   // replaces all bands, returns how many were created
+    void showSketchOverlay (const std::vector<double>& drawnDb);     // developer snapshots: show a drawing
 
     // Analyzer
     void showAnalyzerMenu();
@@ -95,6 +102,15 @@ private:
     PrismEQProcessor& proc;
     eq::SpectrumAnalyzer pre, post, side;    // side = external sidechain spectrum
     display::FreqAxis axis;
+
+    // EQ Sketch state
+    bool sketchMode = false, sketching = false;
+    std::vector<double> sketchDb = std::vector<double> ((size_t) eq::SketchGrid::size, 0.0);
+    std::vector<bool> sketchDrawn = std::vector<bool> ((size_t) eq::SketchGrid::size, false);
+    juce::Point<float> lastSketchPoint;
+    juce::TextButton sketchBtn;
+    void sketchTo (juce::Point<float> p);
+    void drawSketch (juce::Graphics&);
 
     // Dynamic correction history (5 s at 30 fps) per band, for the trace at the bottom
     static constexpr int kHistory = 150;

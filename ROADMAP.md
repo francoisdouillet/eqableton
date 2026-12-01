@@ -18,7 +18,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 7 | EQ dynamique | P1 | ✅ 👂 | 137/137 tests ; écoute et branchement sidechain dans Ableton à valider |
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ✅ 👂 | 163/163 tests ; MIDI : via le mapping d'Ableton (voir détail) |
 | 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
-| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | ❌ | |
+| 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch fait ; Spectral Dynamics, EQ Match, coloration à venir |
 | 11 | Multi-instances | P3 | ❌ | |
 | 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
 
@@ -139,6 +139,16 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
 
+### EQ Sketch (01/12/2026) — `Source/dsp/EQSketch.*` (section 9.1 du cahier des charges)
+- 👂 Bouton « ✎ Dessiner » (en bas à droite du graphique) : on dessine la courbe voulue, les bandes sont créées au relâchement ;
+  le dessin remplace les bandes actuelles (une seule étape d'annulation : Ctrl+Z), Échap ou clic droit pour quitter
+- ✅ Conversion en bandes réelles, modifiables ensuite une par une (≤ 24 ; limitée à 12 par dessin)
+- ✅ Pas d'oscillation ni de surcorrection : tracé lissé, Q ≤ 6, gains bornés à la plage dessinée ± 3 dB, arrêt à 1 dB d'écart,
+  une bande n'est ajoutée que si elle améliore l'ajustement d'au moins 5 %
+- ✅ Mesuré : bosse → 1 cloche (0,7 dB) ; graves → 1 shelf (0,2 dB) ; pente 2 dB/oct → 6 bandes (0,65 dB) ;
+  combinaison bosse + creux + aigus → exactement 3 bandes (0,67 dB) ; dessin tremblé ± 1 dB → 2 bandes ; dessin plat → 0 bande
+- ℹ️ Le zéro dB est pris hors de la partie dessinée ; les trous du tracé sont interpolés
+
 ### Visualisation du sidechain (30/11/2026)
 - 👂 Spectre du sidechain en orange dans l'analyseur (Pro-Q 4 : « external spectrum ») ; désactivable dans Réglages
 - 👂 « Correction dynamique (5 s) » : tracé défilant de la correction de chaque bande dynamique, dans sa couleur, avec la valeur actuelle
@@ -155,7 +165,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Déclenchement externe (sidechain) | ✅ | + spectre et tracé de correction |
 | Spectral dynamics | ❌ | étape 10 du cahier des charges |
 | Surround / Dolby Atmos 9.1.6 | ⛔ | hors périmètre (Ableton = stéréo) |
-| EQ Sketch | ❌ | étape 10 |
+| EQ Sketch | ✅ | bouton « ✎ Dessiner » ; dessin → 1 à quelques bandes (≤ 1 dB d'écart, tremblements ignorés) ; Ctrl+Z annule |
 | Pente continue jusqu'à 96 dB/oct pour tous les types | 🟡 | 6–96 dB/oct par crans, coupe-bas/haut seulement |
 | Pente « Brickwall » (coupe-bas / coupe-haut) | 🟡 | vrai mur en Naturelle / Linéaire (−120 dB à 1/6 d'octave) ; 96 dB/oct en zéro latence |
 | Instance list (voir / régler les autres instances) | ❌ | étape 11 |
@@ -217,3 +227,4 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 - Paramètres : 10 globaux + 24 × 18 = 442 (+ 1 « programme ») ; état version 6.
 - 30/11/2026 — Fonctions rapides Pro-Q 4 : Tilt plat, Brickwall, filtre du détecteur réglable, mesure CPU, échelle de l'interface 75–150 %, état v6 — 199/199 tests.
   Restent (gros chantiers) : EQ Sketch, EQ Match, Spectral dynamics, modes Character, pentes continues, instance list / collisions.
+- 01/12/2026 — EQ Sketch : dessin à la souris → bandes réelles (ajustement prudent, testé sur 6 cas) — 205/205 tests.

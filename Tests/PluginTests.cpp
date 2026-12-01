@@ -17,6 +17,7 @@
 #include "../Source/UndoHistory.h"
 #include "../Source/BandClipboard.h"
 #include "../Source/dsp/PhaseFIR.h"
+#include "../Source/dsp/EQSketch.h"
 
 using namespace juce;
 
@@ -1148,6 +1149,67 @@ void testPhaseModes()
     }
 }
 
+String PrismTypeShort (int t)
+{
+    switch (t) { case eq::Bell: return "Cloche"; case eq::LowShelf: return "ShelfG"; case eq::HighShelf: return "ShelfA"; default: return "T" + String (t); }
+}
+
+// --- EQ Sketch: drawn curve -> bands (pure module) ---
+void testSketch()
+{
+    section ("EQ Sketch (dessin -> bandes)");
+    using G = eq::SketchGrid;
+    auto target = [] (auto fn) { std::vector<double> t ((size_t) G::size); for (int i = 0; i < G::size; ++i) t[(size_t) i] = fn (G::freqAt (i)); return t; };
+    auto errors = [] (const std::vector<double>& t, const std::vector<eq::SketchBand>& b)
+    {
+        double maxE = 0, sum2 = 0;
+        for (int i = 0; i < G::size; ++i)
+        {
+            const double e = std::abs (eq::sketchResponseDb (b, G::freqAt (i)) - t[(size_t) i]);
+            maxE = jmax (maxE, e); sum2 += e * e;
+        }
+        return std::make_pair (maxE, std::sqrt (sum2 / G::size));
+    };
+    auto describe = [] (const std::vector<eq::SketchBand>& b)
+    {
+        String s; s << (int) b.size() << " bande(s) :";
+        for (auto& x : b) s << " [" << PrismTypeShort (x.type) << " " << String (x.freq, 0) << " Hz " << String (x.gainDb, 1) << " dB Q" << String (x.q, 2) << "]";
+        return s;
+    };
+
+    struct Case { const char* name; std::vector<double> t; int maxBands; double maxErr; };
+    const std::vector<Case> cases {
+        { "Bosse +6 dB a 1 kHz (1 octave)", target ([] (double f) { const double x = std::log2 (f / 1000.0); return 6.0 * std::exp (-x * x / (2 * 0.5 * 0.5)); }), 3, 1.0 },
+        { "Graves +4 dB (shelf a 200 Hz)", target ([] (double f) { return eq::analogMagnitudeDb (eq::LowShelf, 200, 4, 0.71, 1, f); }), 2, 0.7 },
+        { "Pente +2 dB/octave (bornee a +/-10)", target ([] (double f) { return jlimit (-10.0, 10.0, 2.0 * std::log2 (f / 1000.0)); }), 8, 1.5 },
+        { "Combinaison : +5 a 300 Hz, -4 a 3 kHz, aigus +3",
+          target ([] (double f) { const double a = std::log2 (f / 300.0), b = std::log2 (f / 3000.0);
+                                  return 5.0 * std::exp (-a * a / 0.18) - 4.0 * std::exp (-b * b / 0.12) + eq::analogMagnitudeDb (eq::HighShelf, 9000, 3, 0.71, 1, f); }), 8, 1.0 },
+    };
+    for (auto& c : cases)
+    {
+        const auto b = eq::fitSketch (c.t, 12);
+        const auto [maxE, rms] = errors (c.t, b);
+        check (String (c.name) + " : <= " + String (c.maxBands) + " bandes, ecart max < " + String (c.maxErr, 1) + " dB",
+               (int) b.size() <= c.maxBands && maxE < c.maxErr, "ecart max " + String (maxE, 2) + " dB, rms " + String (rms, 2) + " ; " + describe (b));
+    }
+    {
+        const auto b = eq::fitSketch (std::vector<double> ((size_t) G::size, 0.0), 12);
+        check ("Dessin plat : aucune bande", b.empty(), String ((int) b.size()));
+    }
+    {
+        // a shaky hand: the bump with +/-1 dB of random jitter on every point
+        Random rnd (12);
+        auto t = target ([] (double f) { const double x = std::log2 (f / 1000.0); return 6.0 * std::exp (-x * x / (2 * 0.5 * 0.5)); });
+        for (auto& v : t) v += rnd.nextDouble() * 2.0 - 1.0;
+        const auto b = eq::fitSketch (t, 12);
+        double maxQ = 0, maxG = 0;
+        for (auto& x : b) { maxQ = jmax (maxQ, x.q); maxG = jmax (maxG, std::abs (x.gainDb)); }
+        check ("Dessin tremble (+/-1 dB) : pas d'avalanche de bandes ni de pics etroits (<= 5 bandes, Q <= 6, gain <= 9 dB)",
+               b.size() <= 5 && maxQ <= 6.0 && maxG <= 9.0, describe (b));
+    }
+}
+
 // --- CPU: time to process 10 s of stereo audio with a heavy setup, as % of real time ---
 void testCpu()
 {
@@ -1619,6 +1681,7 @@ int main (int argc, char* argv[])
         testFirDesign();
         testPhaseModes();
         testFlatTiltBrickwall();
+        testSketch();
         testCpu();
     }
     catch (const std::exception& e)
