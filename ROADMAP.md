@@ -19,7 +19,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 8 | Workflow (presets, A/B, Undo/Redo, MIDI Learn) | P1 | ✅ 👂 | 163/163 tests ; MIDI : via le mapping d'Ableton (voir détail) |
 | 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
 | 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch, EQ Match faits ; Spectral Dynamics et coloration (Caractère) faits, 👂 écoute à valider |
-| 11 | Multi-instances | P3 | ❌ | |
+| 11 | Multi-instances | P3 | 🟡 | Liste, réglage à distance et collisions faits (👂 à valider dans Ableton) ; EQ Match avec une autre instance à venir |
 | 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
 
 ## Architecture (section 2.2 du cahier des charges)
@@ -138,6 +138,18 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~80 ms + latence) le temps que l'hôte se recale
 
+### Plusieurs pistes (02/12/2026) — `Source/InstanceHub.h`, `dsp/CollisionMeter.h`, `gui/InstancePanel.*`, `gui/EQDisplayTracks.cpp`
+- ✅ Bouton « Pistes » : liste des PrismEQ du projet (nom, courbe, bypass) ; clic : comparer avec une seule piste ; double-clic : renommer
+- ✅ « Régler » : l'interface complète d'une autre piste dans la même fenêtre, avec son propre historique Annuler / Rétablir
+- ✅ Collisions : zones où deux pistes sont fortes **en même temps** ; marqueurs au nom de la piste gênante, à tirer pour créer une bande
+- ✅ Un spectre n'est partagé que pendant qu'une fenêtre compare les pistes (sinon coût nul)
+- ✅ Vérifié hors écran avec 3 pistes réelles : collision trouvée au bon endroit, piste sans rapport ignorée, sons alternés ignorés ; piste supprimée
+  pendant qu'on la règle, y compris depuis un autre fil ; deux fenêtres pour la même piste ; 36 pistes créées puis supprimées
+- 🧪 Dans Ableton : à valider (liste remplie, noms de pistes). Le nom vient de l'hôte s'il le donne, sinon « PrismEQ 3 », sinon celui que l'on tape
+- 👂 Seuils des collisions : une aide pour l'oreille, pas un verdict (deux sons peuvent vouloir se mélanger)
+- ℹ️ Seules les pistes qui ont PrismEQ sont vues. VST3 et AU ne se voient pas entre eux, ni les hôtes qui isolent chaque plugin dans un processus
+- ℹ️ Les niveaux sont ceux à la sortie de PrismEQ : les effets placés après et le fader de la piste ne sont pas pris en compte
+
 ### Pentes continues (02/12/2026) — `Source/dsp/FilterSlope.h`
 - ✅ De 6 à 96 dB/oct, toute valeur : coupe-bas, coupe-haut, Shelves, Tilt. De 12 à 96 : Cloche, Notch, Passe-bande. Brickwall au bout (coupes seulement)
 - ✅ Les pentes entières des coupes et le 12 dB/oct des autres formes gardent les formules d'avant : même son
@@ -230,7 +242,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | EQ Sketch | ✅ | bouton « ✎ Dessiner » ; dessin → 1 à quelques bandes (≤ 1 dB d'écart, tremblements ignorés) ; Ctrl+Z annule |
 | Pente continue jusqu'à 96 dB/oct pour tous les types | ✅ | 6–96 dB/oct en continu (12–96 pour Cloche, Notch, Passe-bande) ; sans objet pour Passe-tout et Tilt plat |
 | Pente « Brickwall » (coupe-bas / coupe-haut) | 🟡 | vrai mur en Naturelle / Linéaire (−120 dB à 1/6 d'octave) ; 96 dB/oct en zéro latence |
-| Instance list (voir / régler les autres instances) | ❌ | étape 11 |
+| Instance list (voir / régler les autres instances) | ✅ | bouton « Pistes » ; interface complète à distance ; à valider dans Ableton |
 | Grand affichage interactif, sélection multiple | ✅ | |
 | M/S et L/R par bande | ✅ | |
 | Zéro latence / Naturelle / Linéaire (latence réglable) | ✅ | étape 9 |
@@ -241,7 +253,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Forme Flat Tilt | ✅ | « Tilt plat » : droite en dB/octave à 0,16 dB près (testé, tous modes) |
 | EQ Match (autre instance ou signal externe) | 🟡 | signal externe (sidechain) ou capture sur la piste ✅ ; autre instance : étape 11 |
 | Analyseur pré / post / externe, échelle, vitesse, résolution, inclinaison, gel | ✅ | |
-| Détection de collisions | ❌ | étape 11 (entre pistes) |
+| Détection de collisions | 🟡 | 👂 faite et testée sur des signaux ; niveaux avant le fader de la piste ; écoute à valider |
 | Gain auto et échelle de gain | ✅ | |
 | Clavier piano, aimantation aux notes | ✅ | |
 | Échelles 3 / 6 / 12 / 30 dB | ✅ | |
@@ -262,6 +274,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 
 ## Bugs connus
 Aucun bug connu ouvert.
+Corrigé le 02/12/2026 : fréquences et niveaux affichés avec toutes leurs décimales (« 304.7192 Hz »).
 Corrigé le 02/12/2026 : clic rare au passage en phase linéaire (ou naturelle) quand le nouveau filtre, préparé en arrière-plan, arrivait en retard
 (vu sur le Mac de GitHub, reproduit en retardant le filtre exprès) : le son ne remonte plus avant son arrivée. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
@@ -297,3 +310,4 @@ Corrigé le 02/12/2026 : clic rare au passage en phase linéaire (ou naturelle) 
 - 01/12/2026 — Caractère (modes Character) : Propre / Doux / Chaud, coloration de la seule correction, suréchantillonnée, état v8 — 245/245 tests.
 - 02/12/2026 — Nouvelle interface « prisme » : couleur = fréquence, courbe à tirer, poignées de largeur, formes en boutons, zones nommées — 245/245 tests + 11/11 gestes.
 - 02/12/2026 — Pentes continues sur toutes les formes, état v9 ; clic rare au changement de mode de phase corrigé — 275/275 tests + 15/15 gestes.
+- 02/12/2026 — Étape 11 : liste des pistes, réglage à distance, collisions — 283/283 tests, 15 gestes, 24 vérifications multi-pistes.

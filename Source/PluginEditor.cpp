@@ -4,9 +4,13 @@
 using namespace juce;
 using namespace theme;
 
-PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), display (p), panel (p), meter (p)
+PrismEQEditor::PrismEQEditor (PrismEQProcessor& p, PrismEQEditor* host)
+    : AudioProcessorEditor (&p), hostEditor (host), proc (p), display (p), panel (p), meter (p)
 {
+    // the spectrum queues of an instance have one reader: if another window was showing it, it lets go
+    proc.hub->claim (proc, host);
+    proc.hub->listeners.add (this);
+
     setLookAndFeel (&lnf);
     // everything lives in `content`, laid out at 100 % and scaled as a whole (interface size)
     addAndMakeVisible (content);
@@ -17,6 +21,15 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     content.addAndMakeVisible (panel);
     content.addAndMakeVisible (meter);
     display.onSelectionChanged = [this] (int b) { panel.setBand (b); panel.resized(); panel.repaint(); };
+    display.onOpenInstance = [this] (int id)
+    {
+        // asynchronous: the interface that was clicked may be the one to close
+        Component::SafePointer<PrismEQEditor> target (hostEditor != nullptr ? hostEditor : this);
+        MessageManager::callAsync ([target, id] { if (target != nullptr) target->openRemote (id); });
+    };
+    addChildComponent (remoteBar);
+    remoteBar.backBtn.onClick = [this] { closeRemote(); };
+
     panel.onDelete = [this] { display.deleteBand (display.getSelected()); };
 
     analyzerBox.addItemList ({ "Off", "Pre", "Post", "Pre + Post" }, 1);
@@ -141,6 +154,13 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     analyzerLabel.setVisible (false);
     rangeLabel.setVisible (false);
 
+    if (hostEditor != nullptr)      // sized and scaled by the window it is in
+    {
+        enlargeBtn.setVisible (false);
+        startTimerHz (10);
+        return;
+    }
+
     setResizable (true, true);
     const float s = uiScalePercent() / 100.0f;
     setResizeLimits (roundToInt (1000 * s), roundToInt (560 * s), roundToInt (2400 * s), roundToInt (1500 * s));
@@ -179,12 +199,69 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
 
 PrismEQEditor::~PrismEQEditor()
 {
+    remote.reset();
+    proc.hub->listeners.remove (this);
     proc.soloBand.store (-1);   // never leave the plugin soloed with its window closed
     setLookAndFeel (nullptr);
 }
 
+//==============================================================================
+// Remote control of another instance
+
+PrismEQEditor::RemoteBar::RemoteBar()
+{
+    backBtn.setColour (TextButton::buttonColourId, kInk);
+    backBtn.setColour (TextButton::textColourOffId, Colours::white);
+    addAndMakeVisible (backBtn);
+}
+
+void PrismEQEditor::RemoteBar::paint (Graphics& g)
+{
+    g.fillAll (kAccent);
+    g.setColour (kInk);
+    g.setFont (Font (FontOptions (14.0f, Font::bold)));
+    g.drawText (text, getLocalBounds().withTrimmedLeft (14).withTrimmedRight (backBtn.getWidth() + 20), Justification::centredLeft);
+}
+
+void PrismEQEditor::RemoteBar::resized() { backBtn.setBounds (getLocalBounds().removeFromRight (230).reduced (6, 4)); }
+
+void PrismEQEditor::openRemote (int id)
+{
+    auto* target = proc.hub->find (id);
+    if (target == &proc) { closeRemote(); return; }
+    // its own window is open: two windows cannot read the same spectrum queues
+    if (target == nullptr || target->getActiveEditor() != nullptr) return;
+
+    remote.reset();
+    remote = std::make_unique<PrismEQEditor> (*target, this);
+    addAndMakeVisible (*remote);
+    content.setVisible (false);
+    tooltips.setMillisecondsBeforeTipAppears (std::numeric_limits<int>::max());   // the inner interface has its own
+    remoteBar.text = u8 ("Vous réglez une autre piste : ") + target->getInstanceName();
+    remoteBar.backBtn.setButtonText (u8 ("Revenir à ") + proc.getInstanceName());
+    remoteBar.setVisible (true);
+    resized();
+}
+
+void PrismEQEditor::closeRemote()
+{
+    if (remote == nullptr) return;
+    remote.reset();
+    remoteBar.setVisible (false);
+    content.setVisible (true);
+    tooltips.setMillisecondsBeforeTipAppears (700);
+}
+
+void PrismEQEditor::instanceRemoved (PrismEQProcessor& p)                 { if (remote != nullptr && &remote->proc == &p) closeRemote(); }
+void PrismEQEditor::instanceClaimed (PrismEQProcessor& p, void* newOwner) { if (remote != nullptr && &remote->proc == &p && newOwner != this) closeRemote(); }
+
 void PrismEQEditor::timerCallback()
 {
+    if (remote != nullptr)
+    {
+        const auto t = u8 ("Vous réglez une autre piste : ") + remote->proc.getInstanceName();
+        if (t != remoteBar.text) { remoteBar.text = t; remoteBar.repaint(); }
+    }
     panel.refreshEnablement();
     panel.setSelectionCount (display.numSelected());
     undoBtn.setEnabled (proc.canUndo());
@@ -332,6 +409,7 @@ void PrismEQEditor::showPresetMenu()
 
 int PrismEQEditor::uiScalePercent() const
 {
+    if (hostEditor != nullptr) return hostEditor->uiScalePercent();
     return jlimit (75, 150, (int) proc.apvts.state.getProperty ("uiScale", 100));
 }
 
@@ -375,6 +453,13 @@ void PrismEQEditor::resized()
     const float s = uiScalePercent() / 100.0f;
     content.setTransform (AffineTransform::scale (s));
     content.setBounds (0, 0, roundToInt (getWidth() / s), roundToInt (getHeight() / s));
+    if (remote != nullptr)
+    {
+        const int bar = roundToInt (kRemoteBarHeight * s);
+        remoteBar.setTransform (AffineTransform::scale (s));
+        remoteBar.setBounds (0, 0, roundToInt (getWidth() / s), kRemoteBarHeight);
+        remote->setBounds (0, bar, getWidth(), getHeight() - bar);
+    }
 }
 
 void PrismEQEditor::paintContent (Graphics& g)

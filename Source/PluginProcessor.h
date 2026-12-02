@@ -13,6 +13,9 @@
 #include <juce_dsp/juce_dsp.h>
 #include "PresetManager.h"
 #include "UndoHistory.h"
+#include "InstanceHub.h"
+#include "dsp/SpectrumAnalyzer.h"
+#include "dsp/CollisionMeter.h"
 
 class PrismEQProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -130,7 +133,24 @@ public:
     bool isSpectralActive() const  { return pubSpectral.load(); }
     eq::SpectralDynamics spectral;   // public for the GUI (reads displayGainDb only)
 
+    // ---- Other instances of the project (message thread) ----
+    juce::SharedResourcePointer<InstanceHub> hub;
+    // Name shown to the other instances: the one typed by the user (saved with the project), else the
+    // track name when the host gives it, else "PrismEQ 3".
+    juce::String getInstanceName() const;
+    void setInstanceName (const juce::String&);          // empty = back to the automatic name
+    void updateTrackProperties (const TrackProperties&) override;
+    // Spectrum of the output (smoothed), kept up to date by every instance while a window compares the tracks
+    eq::SpectrumAnalyzer shared;
+    eq::CollisionMeter::Levels sharedLevels() const;
+
 private:
+    juce::String automaticName() const;
+    int instanceNumber = 0;
+    juce::String trackName;                              // guarded by trackNameLock (hosts may set it from any thread)
+    juce::CriticalSection trackNameLock;
+    AnalyzerFifo shareFifo;
+
     // ---- Natural / Linear phase engine ----
     // The message thread designs the FIR kernels (PhaseFIR) whenever the bands change and
     // hands them to the convolution engines (wait-free, crossfaded by JUCE). A change of

@@ -7,6 +7,8 @@
 #include "../dsp/EQSketch.h"
 #include "../dsp/SpectrumMatch.h"
 #include "MatchPanel.h"
+#include "InstancePanel.h"
+#include <map>
 
 // Interactive EQ graph: spectrum, band curves, draggable band nodes.
 //
@@ -21,7 +23,7 @@
 //   right-click node     menu (type, slope, routing, on/off, solo, delete)
 //   right-click empty    view menu (zoom reset, piano keyboard, snap to notes)
 //   Ctrl+wheel           horizontal zoom around the mouse   Alt+wheel   scroll left / right
-class EQDisplay : public juce::Component, private juce::Timer
+class EQDisplay : public juce::Component, private juce::Timer, private InstanceHub::Listener
 {
 public:
     explicit EQDisplay (PrismEQProcessor&);
@@ -65,6 +67,13 @@ public:
     void showAnalyzerMenu();
     void setFrozen (bool f) { pre.setFrozen (f); post.setFrozen (f); repaint(); }
     bool isFrozen() const   { return post.isFrozen(); }
+
+    // Other instances of the project: list, and collisions with this track (EQDisplayTracks.cpp)
+    void setTracksOpen (bool open);
+    std::function<void (int id)> onOpenInstance;                    // the user wants to adjust that instance from here
+    InstancePanel& getTracksPanel() { return tracksPanel; }
+    struct CollisionSpot { double freq; float score; juce::String name; juce::Rectangle<float> box; };
+    const std::vector<CollisionSpot>& collisionSpots() const { return spots; }
 
     // geometry, for the simulated-mouse checks (Tests/GestureCheck.h)
     float testFreqToX (double f) const { return freqToX (f); }
@@ -149,6 +158,26 @@ private:
 
     std::array<bool, kNumBands> selected {};
     int primary = -1, hovered = -1, hoveredPeak = -1;
+
+    // ---- other instances ----
+    InstancePanel tracksPanel;
+    juce::TextButton tracksBtn;
+    bool tracksOn = false;
+    int focusId = 0, hoveredSpot = -1, tracksTick = 0;              // focusId: compare with this instance only (0 = all)
+    std::map<int, eq::CollisionMeter> meters;                       // by instance id
+    std::array<float, eq::CollisionMeter::size> clash {};
+    std::vector<CollisionSpot> spots;
+    void initTracks();
+    void releaseTracks();
+    void updateTracks (double seconds);
+    void layoutTracksPanel();
+    void layoutSpots();
+    int hitSpot (juce::Point<float>) const;
+    void drawTracksBack (juce::Graphics&);
+    void drawTracksFront (juce::Graphics&);
+    juce::String spotHint() const;
+    void instanceRemoved (PrismEQProcessor&) override;
+    void instanceClaimed (PrismEQProcessor&, void*) override {}
 
     // Colour of a band = colour of its frequency (see Theme.h)
     juce::Colour bandColour (int b) const;

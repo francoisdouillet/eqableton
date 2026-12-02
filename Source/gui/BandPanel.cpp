@@ -204,7 +204,7 @@ void BandPanel::setBand (int b)
         if (! eq::hasSlope (t)) return String (u8 ("Pente : –"));
         if (eq::isCut (t) && v > 108.0) return String ("Brickwall");
         const double d = eq::effectiveSlope (t, eq::Slope (v));
-        return String (d, std::abs (d - std::round (d)) < 0.05 ? 0 : 1) + " dB/oct";
+        return (std::abs (d - std::round (d)) < 0.05 ? String (roundToInt (d)) : String (d, 1)) + " dB/oct";
     };
     slope.updateText();
     stereoAtt = std::make_unique<CA> (s, id ("stereo"), stereoBox);

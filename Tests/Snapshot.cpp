@@ -4,13 +4,18 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "GestureCheck.h"
+#include "TracksCheck.h"
 #include <iostream>
 
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI init;
     if (argc > 1 && juce::String (argv[1]) == "gestures")
-        return gestures::run (argc > 2 ? juce::File (juce::String (argv[2])) : juce::File());
+    {
+        const auto pictures = argc > 2 ? juce::File (juce::String (argv[2])) : juce::File();
+        const int a = gestures::run (pictures), b = tracks::run (pictures);
+        return a != 0 ? a : b;
+    }
     const juce::File out (juce::SystemStats::getEnvironmentVariable ("PRISMEQ_SNAPSHOT", {}));
     if (out.getFullPathName().isEmpty()) { std::cout << "set PRISMEQ_SNAPSHOT to the output .png path" << std::endl; return 1; }
     out.deleteFile();

@@ -21,6 +21,7 @@
 #include "../Source/dsp/SpectrumMatch.h"
 #include "../Source/dsp/SpectralDynamics.h"
 #include "../Source/dsp/Character.h"
+#include "../Source/dsp/CollisionMeter.h"
 
 using namespace juce;
 
@@ -521,6 +522,12 @@ void testTextEntry()
     auto* g = r.param ("Bande 1 Gain");
     const float got3 = g->getValueForText ("-4.5 dB");
     check ("\"-4.5 dB\" -> -4.5 dB", std::abs (got3 - Rig::toNorm ("Gain", -4.5f)) < 1e-3f, "obtenu " + g->getText (got3, 32));
+    {
+        Rig shown (48000, 512);
+        shown.set (0, "Frequence", 304.7192f);
+        const auto text = shown.param ("Bande 1 Frequence")->getText (shown.param ("Bande 1 Frequence")->getValue(), 64);
+        check ("Affichage : frequence arrondie (305 Hz, pas 304.7192 Hz)", text == "305 Hz", text);
+    }
 }
 
 void testNaN()
@@ -1922,6 +1929,43 @@ void testSlopeHosted()
     }
 }
 
+// --- Collisions between two tracks: the meter alone ---
+void testCollisionMeter()
+{
+    section ("Collisions entre pistes (calcul)");
+    using CM = eq::CollisionMeter;
+    auto hump = [] (double f, float top, double octaves = 0.5)
+    {
+        CM::Levels l;
+        for (int i = 0; i < CM::size; ++i) { const double o = std::log2 (CM::freqAt (i) / f) / octaves; l[(size_t) i] = (float) jmax (-120.0, top - 12.0 * o * o); }
+        return l;
+    };
+    auto settle = [] (CM& m, const CM::Levels& a, const CM::Levels& b, double s) { for (double t = 0; t < s; t += 0.1) m.update (a, b, 0.1); };
+    {
+        CM m; settle (m, hump (100, -10), hump (110, -14), 2);
+        const auto sp = CM::spots (m.scores());
+        check ("Deux sons forts au meme endroit : collision franche, un seul marqueur", m.worst() > 0.9f && sp.size() == 1 && std::abs (std::log2 (sp[0].freq / 105.0)) < 0.2,
+               String (m.worst(), 2) + " a " + String (sp.empty() ? 0.0 : sp[0].freq, 0) + " Hz");
+    }
+    { CM m; settle (m, hump (100, -10), hump (3000, -10), 2); check ("Frequences differentes : aucune collision", m.worst() < 0.02f, String (m.worst(), 2)); }
+    { CM m; settle (m, hump (100, -10), hump (100, -45), 2); check ("Une piste 35 dB plus faible : aucune collision (deja couverte)", m.worst() < 0.02f, String (m.worst(), 2)); }
+    { CM m; settle (m, hump (100, -80), hump (100, -80), 2); check ("Silence (-80 dB) : aucune collision", m.worst() == 0.0f, String (m.worst(), 2)); }
+    {
+        CM m; const auto on = hump (100, -10), off = hump (100, -120);
+        for (int i = 0; i < 100; ++i) m.update (i % 10 < 5 ? on : off, i % 10 < 5 ? off : on, 0.1);
+        check ("Sons qui alternent sans jamais se superposer : aucune collision", m.worst() < 0.02f, String (m.worst(), 2));
+    }
+    {
+        CM m; settle (m, hump (100, -10), hump (100, -10), 2); settle (m, hump (100, -10), hump (100, -120), 4);
+        check ("Apres la fin de la collision : le marqueur s'efface en 4 s", m.worst() < 0.05f, String (m.worst(), 2));
+    }
+    {
+        CM m; CM::Levels flat; flat.fill (-20.0f);
+        settle (m, flat, flat, 2);
+        check ("Deux mix complets superposes : 4 marqueurs au plus", CM::spots (m.scores()).size() == 4, String ((int) CM::spots (m.scores()).size()));
+    }
+}
+
 // --- Copy / paste of bands (text format exchanged through the system clipboard) ---
 void testClipboard()
 {
@@ -2330,6 +2374,7 @@ int main (int argc, char* argv[])
         testFlatTiltBrickwall();
         testSlopeDesign();
         testSlopeHosted();
+        testCollisionMeter();
         testSketch();
         testMatch();
         testSpectralModule();

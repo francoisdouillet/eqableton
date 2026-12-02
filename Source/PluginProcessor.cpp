@@ -30,6 +30,7 @@ PrismEQProcessor::PrismEQProcessor()
     convDirect = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 1024 }, convQueue);
     convCross  = std::make_unique<dsp::Convolution> (dsp::Convolution::NonUniform { 1024 }, convQueue);
     addListener (&gestureListener);
+    instanceNumber = hub->add (this);
     startTimerHz (20);
 }
 
@@ -119,8 +120,46 @@ void PrismEQProcessor::updatePhaseEngine (bool force)
     }
 }
 
+//==============================================================================
+// Other instances
+
+String PrismEQProcessor::automaticName() const
+{
+    const ScopedLock sl (trackNameLock);
+    return trackName.isNotEmpty() ? trackName : "PrismEQ " + String (instanceNumber);
+}
+
+String PrismEQProcessor::getInstanceName() const
+{
+    const auto custom = apvts.state.getProperty ("instanceName", "").toString();
+    return custom.isNotEmpty() ? custom : automaticName();
+}
+
+void PrismEQProcessor::setInstanceName (const String& n)
+{
+    const auto name = n.trim().substring (0, 40);
+    if (name.isEmpty() || name == automaticName()) apvts.state.removeProperty ("instanceName", nullptr);
+    else apvts.state.setProperty ("instanceName", name, nullptr);
+}
+
+void PrismEQProcessor::updateTrackProperties (const TrackProperties& p)
+{
+    const ScopedLock sl (trackNameLock);
+    trackName = p.name.trim();
+}
+
+eq::CollisionMeter::Levels PrismEQProcessor::sharedLevels() const
+{
+    eq::CollisionMeter::Levels l;
+    const double rate = currentSampleRate.load();
+    for (int i = 0; i < eq::CollisionMeter::size; ++i)
+        l[(size_t) i] = shared.levelAt (jmin (eq::CollisionMeter::freqAt (i), rate * 0.49), rate);
+    return l;
+}
+
 PrismEQProcessor::~PrismEQProcessor()
 {
+    hub->remove (this);      // first: windows of other instances may be showing this one
     stopTimer();
     removeListener (&gestureListener);
 }
@@ -162,6 +201,13 @@ float PrismEQProcessor::computeAutoGainDb (const std::array<BandParams, kNumBand
 
 void PrismEQProcessor::timerCallback()
 {
+    if (hub->watchers.load() > 0)   // a window compares the tracks: share this instance's spectrum
+    {
+        eq::AnalyzerSettings s;
+        s.order = 12; s.speed = 1; s.smoothOct = 1.0 / 6.0; s.tiltDb = 4.5;
+        shared.pull (shareFifo);
+        shared.compute (currentSampleRate.load(), s);
+    }
     autoGainDb.store (computeAutoGainDb (bp, gainScale->load() * 0.01f, currentSampleRate.load()));
     ++ticks;
     updatePhaseEngine (false);
@@ -576,6 +622,7 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
     if (nch == 1) outPeak[1].store (outPeak[0].load (std::memory_order_relaxed), std::memory_order_relaxed);
 
     if (analyze) pushAnalyzer (postFifo, L, R, n);
+    if (hub->watchers.load (std::memory_order_relaxed) > 0) pushAnalyzer (shareFifo, L, R, n);
 }
 
 void PrismEQProcessor::getStateInformation (MemoryBlock& destData)
@@ -621,6 +668,7 @@ void PrismEQProcessor::loadStateXml (const XmlElement& xml)
     if (! xml.hasTagName (apvts.state.getType())) return;
     captureUndo();
     auto tree = ValueTree::fromXml (xml);
+    tree.removeProperty ("instanceName", nullptr);     // the name belongs to the track, not to the preset
 
     // A preset changes the sound, not the session: keep the current bypass,
     // analyzer / display choices and view preferences.

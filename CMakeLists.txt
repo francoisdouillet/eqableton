@@ -51,6 +51,8 @@ set(PRISMEQ_SOURCES
     Source/gui/PrismLookAndFeel.cpp
     Source/dsp/SpectrumAnalyzer.cpp
     Source/gui/EQDisplay.cpp
+    Source/gui/EQDisplayTracks.cpp
+    Source/gui/InstancePanel.cpp
     Source/gui/BandPanel.cpp
     Source/gui/LevelMeter.cpp
     Source/gui/MatchPanel.cpp)

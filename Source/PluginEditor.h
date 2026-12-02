@@ -9,16 +9,38 @@
 #include "gui/DevSnapshot.h"
 #include "gui/IconButton.h"
 
-class PrismEQEditor : public juce::AudioProcessorEditor, private juce::Timer
+class PrismEQEditor : public juce::AudioProcessorEditor, private juce::Timer, private InstanceHub::Listener
 {
 public:
-    explicit PrismEQEditor (PrismEQProcessor&);
+    // host != nullptr: this interface is shown inside the window of another instance (remote control)
+    explicit PrismEQEditor (PrismEQProcessor&, PrismEQEditor* host = nullptr);
+
+    // Show the full interface of another instance inside this window / come back to this one
+    void openRemote (int instanceId);
+    void closeRemote();
+    PrismEQEditor* getRemote() const { return remote.get(); }
+    PrismEQProcessor& getProcessor() const { return proc; }
     ~PrismEQEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     void timerCallback() override;
+    void instanceRemoved (PrismEQProcessor&) override;
+    void instanceClaimed (PrismEQProcessor&, void* newOwner) override;
+
+    // Banner above the interface of another instance
+    struct RemoteBar : juce::Component
+    {
+        RemoteBar();
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        juce::String text;
+        juce::TextButton backBtn;
+    } remoteBar;
+    static constexpr int kRemoteBarHeight = 30;
+    PrismEQEditor* const hostEditor;
+    std::unique_ptr<PrismEQEditor> remote;
     void showPresetMenu();
     void askPresetName (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> onOk);
     void saveUserPreset (const juce::String& name);

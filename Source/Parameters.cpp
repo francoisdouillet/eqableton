@@ -27,7 +27,7 @@ NormalisableRange<float> slopeRange()
 
 String freqText (float v, int)
 {
-    return v < 1000.0f ? String (v, v < 100.0f ? 1 : 0) + " Hz" : String (v / 1000.0f, v < 10000.0f ? 2 : 1) + " kHz";
+    return v < 1000.0f ? (v < 100.0f ? String (v, 1) : String (roundToInt (v))) + " Hz" : String (v / 1000.0f, v < 10000.0f ? 2 : 1) + " kHz";
 }
 // Accepts "1200", "1200 Hz", "1.2k", "1.2 kHz", "1,2 khz" (French decimal comma)
 float freqFromText (const String& text)
@@ -42,7 +42,7 @@ String dbText (float v, int)  { return (v > 0.0f ? "+" : "") + String (v, 1) + "
 String qText (float v, int)   { return String (v, v < 10.0f ? 2 : 1); }
 String slopeText (float v, int)
 {
-    return v > 108.0f ? String ("Brickwall") : String (v, std::abs (v - std::round (v)) < 0.05f ? 0 : 1) + " dB/oct";
+    return v > 108.0f ? String ("Brickwall") : (std::abs (v - std::round (v)) < 0.05f ? String (roundToInt (v)) : String (v, 1)) + " dB/oct";
 }
 float slopeTextToValue (const String& text)
 {

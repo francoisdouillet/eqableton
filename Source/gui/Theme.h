@@ -20,7 +20,8 @@ inline juce::String u8 (const char* s) { return juce::String::fromUTF8 (s); }
 
 inline juce::String fmtFreq (double f)
 {
-    return f < 1000.0 ? juce::String (f, f < 100.0 ? 1 : 0) + " Hz"
+    // (String (x, 0) would print every decimal)
+    return f < 1000.0 ? (f < 100.0 ? juce::String (f, 1) : juce::String (juce::roundToInt (f))) + " Hz"
                       : juce::String (f / 1000.0, f < 10000.0 ? 2 : 1) + " kHz";
 }
 
