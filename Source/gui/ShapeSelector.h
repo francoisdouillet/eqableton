@@ -39,6 +39,32 @@ public:
         for (auto& b : buttons) if (b->colour != c) { b->colour = c; b->repaint(); }
     }
 
+    // Drawing of a shape (its real response) inside r
+    static juce::Path iconPath (int type, juce::Rectangle<float> r)
+    {
+        // response between 60 Hz and 16 kHz, +/- 14 dB, drawn inside the button
+        juce::Path icon;
+        constexpr int n = 40;
+        for (int i = 0; i <= n; ++i)
+        {
+            const double f = 60.0 * std::pow (16000.0 / 60.0, i / (double) n);
+            const bool cut = eq::isCut (type);
+            double db = type == eq::AllPass
+                          ? -9.0 * std::atan (2.2 * std::log (f / 1000.0)) / 1.4        // its phase, not its (flat) level
+                          : eq::analogMagnitudeDb (type, type == eq::LowCut ? 300.0 : type == eq::HighCut ? 3200.0 : 1000.0,
+                                                   eq::hasGain (type) ? (type == eq::Bell ? 12.0 : 10.0) : 0.0,
+                                                   type == eq::Notch ? 1.0 : type == eq::BandPass ? 1.0 : type == eq::Bell ? 1.4 : 0.71,
+                                                   eq::Slope (cut ? 24.0 : 12.0), f);
+            if (type == eq::Bell) db -= 5.0;
+            if (type == eq::LowShelf || type == eq::HighShelf) db -= 5.0;
+            if (! eq::hasGain (type) && type != eq::AllPass) db += 8.0;
+            const float x = r.getX() + r.getWidth() * (float) i / (float) n;
+            const float y = juce::jmap ((float) juce::jlimit (-11.0, 11.0, db), -11.0f, 11.0f, r.getBottom(), r.getY());
+            i == 0 ? icon.startNewSubPath (x, y) : icon.lineTo (x, y);
+        }
+        return icon;
+    }
+
     std::function<void()> onTypeChanged;
 
     void resized() override
@@ -57,27 +83,7 @@ private:
 
         void resized() override
         {
-            // response between 60 Hz and 16 kHz, +/- 14 dB, drawn inside the button
-            icon.clear();
-            auto r = getLocalBounds().toFloat().reduced (6.0f, 5.0f);
-            constexpr int n = 40;
-            for (int i = 0; i <= n; ++i)
-            {
-                const double f = 60.0 * std::pow (16000.0 / 60.0, i / (double) n);
-                const bool cut = eq::isCut (type);
-                double db = type == eq::AllPass
-                              ? -9.0 * std::atan (2.2 * std::log (f / 1000.0)) / 1.4        // its phase, not its (flat) level
-                              : eq::analogMagnitudeDb (type, type == eq::LowCut ? 300.0 : type == eq::HighCut ? 3200.0 : 1000.0,
-                                                       eq::hasGain (type) ? (type == eq::Bell ? 12.0 : 10.0) : 0.0,
-                                                       type == eq::Notch ? 1.0 : type == eq::BandPass ? 1.0 : type == eq::Bell ? 1.4 : 0.71,
-                                                       eq::Slope (cut ? 24.0 : 12.0), f);
-                if (type == eq::Bell) db -= 5.0;
-                if (type == eq::LowShelf || type == eq::HighShelf) db -= 5.0;
-                if (! eq::hasGain (type) && type != eq::AllPass) db += 8.0;
-                const float x = r.getX() + r.getWidth() * (float) i / (float) n;
-                const float y = juce::jmap ((float) juce::jlimit (-11.0, 11.0, db), -11.0f, 11.0f, r.getBottom(), r.getY());
-                i == 0 ? icon.startNewSubPath (x, y) : icon.lineTo (x, y);
-            }
+            icon = iconPath (type, getLocalBounds().toFloat().reduced (6.0f, 5.0f));
         }
 
         void paintButton (juce::Graphics& g, bool over, bool down) override

@@ -15,6 +15,8 @@ Si macOS bloque l'installateur (il n'est pas signé par Apple) : Réglages Syst�
 « Ouvrir quand même ». Le guide pas à pas est dans `LISEZ-MOI.txt`, livré avec l'installateur.
 
 ## Utilisation
+Le **[mode d'emploi complet](docs/mode-emploi.md)** est aussi dans le plugin : bouton « ? » ou touche F1.
+
 | Action | Effet |
 |---|---|
 | Attraper la courbe et tirer, ou double-clic dans le vide | Créer une bande |

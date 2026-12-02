@@ -28,6 +28,7 @@ PrismLookAndFeel::PrismLookAndFeel()
     setColour (ToggleButton::textColourId, kText.brighter (0.2f));
     setColour (ToggleButton::tickColourId, kAccent);
     setColour (ToggleButton::tickDisabledColourId, kGridStrong);
+    setColour (ScrollBar::thumbColourId, kControlHot.brighter (0.25f));
     setColour (TooltipWindow::backgroundColourId, Colour (0xff2b2a3b));
     setColour (TooltipWindow::textColourId, Colours::white.withAlpha (0.92f));
     setColour (TooltipWindow::outlineColourId, kGridStrong);

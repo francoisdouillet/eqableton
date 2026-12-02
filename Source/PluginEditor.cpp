@@ -30,6 +30,13 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p, PrismEQEditor* host)
     addChildComponent (remoteBar);
     remoteBar.backBtn.onClick = [this] { closeRemote(); };
 
+    helpBtn.setButtonText ("?");
+    helpBtn.setTooltip (u8 ("Mode d'emploi (F1)"));
+    helpBtn.onClick = [this] { toggleHelp(); };
+    content.addAndMakeVisible (helpBtn);
+    helpPanel.onClose = [this] { toggleHelp(); };
+    content.addChildComponent (helpPanel);
+
     panel.onDelete = [this] { display.deleteBand (display.getSelected()); };
 
     analyzerBox.addItemList ({ "Off", "Pre", "Post", "Pre + Post" }, 1);
@@ -283,8 +290,19 @@ void PrismEQEditor::timerCallback()
     if (latencyLabel.getText() != latText) latencyLabel.setText (latText, dontSendNotification);
 }
 
+void PrismEQEditor::toggleHelp()
+{
+    if (helpPanel.isVisible())
+    {
+        helpPanel.setVisible (false);
+        if (isShowing()) display.grabKeyboardFocus();
+    }
+    else helpPanel.open();
+}
+
 bool PrismEQEditor::keyPressed (const KeyPress& k)
 {
+    if (k == KeyPress::F1Key) { toggleHelp(); return true; }
     const auto mods = k.getModifiers();
     if (mods.isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
     {
@@ -497,25 +515,28 @@ void PrismEQEditor::layoutContent()
     // left: title, presets (+ undo / redo / A-B, step 8b)
     // (everything fits from the minimum width of 1000 px: the preset button takes what is left)
     top.removeFromLeft (126);
-    presetBtn.setBounds (top.removeFromLeft (jlimit (90, 200, top.getWidth() - 750)));
+    presetBtn.setBounds (top.removeFromLeft (jlimit (86, 200, top.getWidth() - 758)));
     top.removeFromLeft (6);
     leftToolsArea = top;   // laid out by layoutLeftTools()
     layoutLeftTools();
 
     // right: display range, analyzer, bypass, enlarge
-    rangeBox.setBounds (top.removeFromRight (74));
+    helpPanel.setBounds (content.getLocalBounds());
+    helpBtn.setBounds (top.removeFromRight (26));
     top.removeFromRight (4);
-    analyzerSettingsBtn.setBounds (top.removeFromRight (70));
+    rangeBox.setBounds (top.removeFromRight (70));
+    top.removeFromRight (4);
+    analyzerSettingsBtn.setBounds (top.removeFromRight (68));
     top.removeFromRight (4);
     freezeBtn.setBounds (top.removeFromRight (50));
     top.removeFromRight (4);
-    analyzerBox.setBounds (top.removeFromRight (94));
-    top.removeFromRight (10);
-    bypassBtn.setBounds (top.removeFromRight (80));
+    analyzerBox.setBounds (top.removeFromRight (90));
+    top.removeFromRight (8);
+    bypassBtn.setBounds (top.removeFromRight (78));
     top.removeFromRight (4);
     enlargeBtn.setBounds (top.removeFromRight (50));
     top.removeFromRight (6);
-    charBox.setBounds (top.removeFromRight (138));
+    charBox.setBounds (top.removeFromRight (132));
 
     auto bottom = r.removeFromBottom (176).reduced (10, 8);
     auto globals = bottom.removeFromRight (240);

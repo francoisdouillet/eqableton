@@ -37,6 +37,10 @@ juce_add_plugin(PrismEQ
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Fx EQ)
 
+# The user guide shown by the "?" button
+juce_add_binary_data(PrismEQData SOURCES docs/mode-emploi.md)
+set_target_properties(PrismEQData PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+
 set(PRISMEQ_SOURCES
     Source/PluginProcessor.cpp
     Source/DynamicHelper.cpp
@@ -56,6 +60,7 @@ set(PRISMEQ_SOURCES
     Source/gui/InstancePanel.cpp
     Source/gui/BandPanel.cpp
     Source/gui/LevelMeter.cpp
+    Source/gui/HelpPanel.cpp
     Source/gui/MatchPanel.cpp)
 target_sources(PrismEQ PRIVATE ${PRISMEQ_SOURCES})
 
@@ -70,6 +75,7 @@ endif()
 
 target_link_libraries(PrismEQ
     PRIVATE
+        PrismEQData
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -114,6 +120,7 @@ if (PRISMEQ_BUILD_TESTS)
     endif()
     target_link_libraries(PrismEQSnapshot
         PRIVATE
+            PrismEQData
             juce::juce_audio_utils
             juce::juce_dsp
         PUBLIC

@@ -6,6 +6,7 @@
 #include "gui/EQDisplay.h"
 #include "gui/BandPanel.h"
 #include "gui/LevelMeter.h"
+#include "gui/HelpPanel.h"
 #include "gui/DevSnapshot.h"
 #include "gui/IconButton.h"
 
@@ -72,6 +73,9 @@ private:
     EQDisplay display;
     BandPanel panel;
     LevelMeter meter;
+    HelpPanel helpPanel;
+    juce::TextButton helpBtn;
+    void toggleHelp();
     juce::TooltipWindow tooltips { this, 700 };
     juce::ComboBox analyzerBox, rangeBox;
     juce::Label analyzerLabel, rangeLabel;

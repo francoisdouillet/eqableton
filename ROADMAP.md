@@ -138,6 +138,12 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~80 ms + latence) le temps que l'hôte se recale
 
+### Mode d'emploi dans le plugin — `docs/mode-emploi.md`, `Source/gui/HelpPanel.*`
+- ✅ Bouton « ? » ou F1 : 17 chapitres (démarrage, toutes les fonctions, raccourcis, recettes, dépannage), avec recherche sans tenir compte des accents
+- ✅ Un seul texte, intégré au plugin à la compilation et lisible sur GitHub
+- ✅ Vérifié hors écran : chaque forme, mode, bouton et preset de l'interface est expliqué. Le test échoue si on ajoute un choix sans le documenter
+- ℹ️ À chaque nouvelle fonction : compléter `docs/mode-emploi.md`
+
 ### Dynamique et sidechain dès le premier clic — `Source/DynamicHelper.cpp`
 - ✅ Corrigé (signalé par l'utilisateur) : « Dynamique » puis « Sidechain » ne faisait rien. La Plage restait à 0 dB, la bande écoutait la piste, et
   elle n'écoutait que sa propre fréquence. Reproduit avec les mêmes clics : 0,0 dB à chaque kick ; après correction : −6 dB puis retour à 0
@@ -278,7 +284,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Undo / Redo, A/B | ✅ | |
 | Interpolation des paramètres (sans clics) | ✅ | |
 | Automation à l'échantillon près | 🟡 | tous les 32 échantillons (0,7 ms) ; ~20 Hz en modes FIR |
-| Aide intégrée avec bulles | 🟡 | bulles et lignes d'aide ; pas de manuel intégré |
+| Aide intégrée avec bulles | ✅ | bulles, lignes d'aide et mode d'emploi complet avec recherche |
 | Formats VST / VST3 / AU / CLAP / AAX | 🟡 | VST3 + AU + Standalone ; CLAP possible ; VST2 et AAX nécessitent des SDK sous licence |
 
 ## Bugs connus
@@ -322,3 +328,4 @@ Corrigé le 02/12/2026 : clic rare au passage en phase linéaire (ou naturelle) 
 - 02/12/2026 — Étape 11 : liste des pistes, réglage à distance, collisions — 283/283 tests, 15 gestes, 24 vérifications multi-pistes.
 - 02/12/2026 — Version 1.1.0 : notices et page de téléchargement mises à jour.
 - Sidechain utilisable en deux clics (défaut signalé par l'utilisateur), inclus dans la 1.1.0.
+- Mode d'emploi complet dans le plugin (après la 1.1.0).
