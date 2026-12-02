@@ -139,6 +139,20 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
 
+### Nouvelle interface « prisme » (02/12/2026) — `Source/gui/*`
+- 👂 Principe : **la couleur indique la fréquence** (rouge = graves, violet = aigus) : points, courbe, spectre, réglages de la bande choisie.
+  Le reste de l'interface est neutre, éclairé en blanc. Identité propre à PrismEQ (`Theme.h`)
+- ✅ Tirer la courbe crée une bande sous la souris ; la courbe suit la main ; un simple clic ne crée rien
+- ✅ Poignées de largeur (Q) de chaque côté du point choisi (Cloche, Notch, Passe-bande)
+- ✅ Double-clic puis glisser : la bande créée se règle dans le même geste
+- ✅ Formes de filtre en boutons dessinés (vraies réponses des filtres) à la place du menu Type
+- 👂 Zones nommées au-dessus du graphique (Sub … Brillance), avec leur rôle quand la souris y passe
+- 👂 Halo des points qui réagit au niveau du son à leur fréquence ; anneau à la création
+- ✅ Gestes vérifiés avec une souris simulée, hors écran : `PrismEQSnapshot gestures` (11 vérifications, aussi sur GitHub)
+- ✅ Dessin d'une image complète (rendu logiciel) : 20 ms, contre 19 ms avant
+- ✅ Corrigé : la barre du haut débordait sous ~1170 px de large depuis l'ajout du menu Caractère
+- ℹ️ Le spectre du sidechain reste orange, proche de la couleur des basses
+
 ### Caractère — coloration analogique (01/12/2026) — `Source/dsp/Character.*`
 - 👂 **Écoute à valider.** Menu « Caractère » dans la barre du haut : Propre (défaut) / Doux / Chaud ; réglage global, automatisable
 - ✅ Principe (conception propre à PrismEQ) : seule la **correction** de l'EQ (son traité − son d'origine, alignés dans le temps) passe
@@ -269,3 +283,4 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
 - 01/12/2026 — Spectral dynamics : 3ᵉ mode de détection « Spectral » (correction fréquence par fréquence), intensité, affichage corail, état v7 — 224/224 tests.
   Corrigés en route : réduction à 65 % de la cible (lobe de la fenêtre → niveau pris sur ±2 cases) ; clic à l'activation (la correction classique retombe en douceur).
 - 01/12/2026 — Caractère (modes Character) : Propre / Doux / Chaud, coloration de la seule correction, suréchantillonnée, état v8 — 245/245 tests.
+- 02/12/2026 — Nouvelle interface « prisme » : couleur = fréquence, courbe à tirer, poignées de largeur, formes en boutons, zones nommées — 245/245 tests + 11/11 gestes.

@@ -3,11 +3,14 @@
 //   set PRISMEQ_SNAPSHOT=<full path of out.png>, then run: PrismEQSnapshot [phaseMode 0|1|2]
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "GestureCheck.h"
 #include <iostream>
 
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (argc > 1 && juce::String (argv[1]) == "gestures")
+        return gestures::run (argc > 2 ? juce::File (juce::String (argv[2])) : juce::File());
     const juce::File out (juce::SystemStats::getEnvironmentVariable ("PRISMEQ_SNAPSHOT", {}));
     if (out.getFullPathName().isEmpty()) { std::cout << "set PRISMEQ_SNAPSHOT to the output .png path" << std::endl; return 1; }
     out.deleteFile();
@@ -53,6 +56,18 @@ int main (int argc, char* argv[])
             proc.processBlock (buf, midi);
         }
         juce::MessageManager::getInstance()->runDispatchLoopUntil (withAudio ? 20 : 100);
+    }
+    // drawing cost of one full frame in memory (software renderer: upper bound, no GPU involved)
+    {
+        juce::Image img (juce::Image::ARGB, ed->getWidth(), ed->getHeight(), true, juce::SoftwareImageType());
+        double t0 = 0.0;
+        for (int k = 0; k < 33; ++k)
+        {
+            if (k == 3) t0 = juce::Time::getMillisecondCounterHiRes();
+            juce::Graphics g (img);
+            ed->paintEntireComponent (g, true);
+        }
+        std::cout << "frame: " << (juce::Time::getMillisecondCounterHiRes() - t0) / 30.0 << " ms" << std::endl;
     }
     ed.reset();
     std::cout << (out.existsAsFile() ? "snapshot written" : "no snapshot") << std::endl;

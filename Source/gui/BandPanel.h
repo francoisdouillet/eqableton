@@ -1,8 +1,9 @@
 #pragma once
 
 #include "../PluginProcessor.h"
+#include "ShapeSelector.h"
 
-// Controls of the selected band: type / slope / routing, frequency / gain / Q, and the
+// Controls of the selected band: shape buttons, slope / routing, frequency / gain / Q, and the
 // dynamic EQ section (switch, detection, source, range, threshold, attack, release).
 class BandPanel : public juce::Component
 {
@@ -27,11 +28,14 @@ private:
     juce::ToggleButton onBtn, dynOnBtn;
     juce::TextButton soloBtn, delBtn, scFilterBtn;
     void showDetectorFilter();
-    juce::ComboBox typeBox, slopeBox, stereoBox, detBox, srcBox;
+    ShapeSelector shapes;
+    void updateAccent();                // the controls take the colour of the band's frequency
+    juce::Colour accent { theme::kAccent };
+    juce::ComboBox slopeBox, stereoBox, detBox, srcBox;
     juce::Slider freq, gain, q, dyn, thr, atk, rel;
     juce::Label lFreq, lGain, lQ, lDyn, lThr, lAtk, lRel;
 
     std::unique_ptr<BA> onAtt, dynOnAtt;
-    std::unique_ptr<CA> typeAtt, slopeAtt, stereoAtt, detAtt, srcAtt;
+    std::unique_ptr<CA> slopeAtt, stereoAtt, detAtt, srcAtt;
     std::unique_ptr<SA> freqAtt, gainAtt, qAtt, dynAtt, thrAtt, atkAtt, relAtt;
 };

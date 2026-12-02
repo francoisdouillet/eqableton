@@ -70,6 +70,20 @@ jobs:
           fi
           exit $rc
 
+      # Mouse gestures of the graph with a simulated mouse (see Tests/GestureCheck.h)
+      - name: Gestures
+        shell: bash
+        run: |
+          set +e
+          exe=build/PrismEQSnapshot_artefacts/Release/PrismEQSnapshot
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" gestures > gesture-results.txt 2>&1
+          rc=$?
+          cat gesture-results.txt
+          grep -F "[FAIL]" gesture-results.txt | sed 's/^ */::error title=Gesture ${{ matrix.name }}::/'
+          tail -n 1 gesture-results.txt | sed 's/^/::notice title=Gestures ${{ matrix.name }}::/'
+          exit $rc
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

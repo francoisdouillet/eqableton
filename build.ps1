@@ -4,6 +4,9 @@ param([switch]$NoTests)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
+# Priorite basse (heritee par le compilateur et les tests) : ne gene pas un jeu ou Ableton en cours
+(Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+
 # CMake fourni avec Visual Studio Build Tools (version figee pour des builds reproductibles)
 $cmake = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 if (-not (Test-Path $cmake)) { $cmake = 'cmake' }
@@ -19,5 +22,9 @@ Write-Host "`nCompilation OK : $root\build\PrismEQ_artefacts\Release\VST3\PrismE
 
 if (-not $NoTests) {
     & "$root\build\PrismEQTests_artefacts\Release\PrismEQTests.exe" "$root\build\PrismEQ_artefacts\Release\VST3\PrismEQ.vst3"
-    exit $LASTEXITCODE
+    $rc = $LASTEXITCODE
+    # gestes de la souris sur le graphique (souris simulee, aucune fenetre)
+    & "$root\build\PrismEQSnapshot_artefacts\Release\PrismEQSnapshot.exe" gestures
+    if ($rc -eq 0) { $rc = $LASTEXITCODE }
+    exit $rc
 }

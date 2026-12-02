@@ -86,7 +86,7 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     soloBtn.setButtonText ("Solo");
     soloBtn.setClickingTogglesState (false);
     soloBtn.setColour (TextButton::buttonOnColourId, Colour (0xffe0b341));
-    soloBtn.setColour (TextButton::textColourOnId, Colour (0xff111318));
+    soloBtn.setColour (TextButton::textColourOnId, kInk);
     soloBtn.setTooltip (u8 ("Écouter uniquement la zone de fréquences de cette bande"));
     soloBtn.onClick = [this]
     {
@@ -96,7 +96,8 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     };
     addAndMakeVisible (soloBtn);
 
-    typeBox.addItemList (PrismEQProcessor::typeNames(), 1);
+    shapes.onTypeChanged = [this] { setSelectionCount (selCount); };
+    addAndMakeVisible (shapes);
     slopeBox.addItemList (PrismEQProcessor::slopeNames(), 1);
     stereoBox.addItemList (PrismEQProcessor::stereoNames(), 1);
     detBox.addItemList (params::detectNames(), 1);
@@ -106,7 +107,7 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
                            "intactes (ajoute ~43 ms de latence, compensée par Ableton)."));
     srcBox.setTooltip (u8 ("Piste : la bande réagit au son de cette piste. Sidechain : elle réagit à une autre piste "
                            "(dans Ableton, choisissez-la dans la section Sidechain du plugin)."));
-    for (auto* c : { &typeBox, &slopeBox, &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
+    for (auto* c : { &slopeBox, &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
 
     scFilterBtn.setButtonText (u8 ("Filtre détecteur…"));
     scFilterBtn.setTooltip (u8 ("Choisir la zone de fréquences que le détecteur écoute (Auto = la zone de la bande)"));
@@ -129,6 +130,7 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
         s.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle (Slider::TextBoxBelow, false, 74, 18);
         s.setDoubleClickReturnValue (true, def);
+        s.setRepaintsOnMouseActivity (true);
         addAndMakeVisible (s);
         l.setText (name, dontSendNotification);
         l.setJustificationType (Justification::centred);
@@ -143,23 +145,40 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     setupKnob (atk, lAtk, "Attaque", 5.0);
     setupKnob (rel, lRel, u8 ("Relâchement"), 80.0);
 
+    freq.onValueChange = [this] { updateAccent(); };
+
     setBand (-1);
+}
+
+void BandPanel::updateAccent()
+{
+    if (band < 0) return;
+    const Colour c = freqColour (proc.bp[(size_t) band].freq->load());
+    if (c == accent) return;
+    accent = c;
+    for (auto* k : { &freq, &gain, &q, &dyn, &thr, &atk, &rel })
+        k->setColour (Slider::rotarySliderFillColourId, c);
+    for (auto* b : { &onBtn, &dynOnBtn }) b->setColour (ToggleButton::tickColourId, c);
+    title.setColour (Label::textColourId, c);
+    shapes.setAccent (c);
+    repaint();
 }
 
 void BandPanel::setBand (int b)
 {
-    onAtt.reset(); dynOnAtt.reset(); typeAtt.reset(); slopeAtt.reset(); stereoAtt.reset(); detAtt.reset(); srcAtt.reset();
+    onAtt.reset(); dynOnAtt.reset(); slopeAtt.reset(); stereoAtt.reset(); detAtt.reset(); srcAtt.reset();
     freqAtt.reset(); gainAtt.reset(); qAtt.reset(); dynAtt.reset(); thrAtt.reset(); atkAtt.reset(); relAtt.reset();
     band = b;
+    shapes.attach (b >= 0 ? proc.apvts.getParameter (PrismEQProcessor::pid (b, "type")) : nullptr);
 
     const bool has = b >= 0;
-    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &dynOnBtn, &scFilterBtn, &typeBox, &slopeBox, &stereoBox,
+    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &dynOnBtn, &scFilterBtn, &slopeBox, &stereoBox,
                                                             &detBox, &srcBox, &freq, &gain, &q, &dyn, &thr, &atk, &rel })
         c->setEnabled (has);
 
     if (! has)
     {
-        title.setText (u8 ("Aucune bande sélectionnée"), dontSendNotification);
+        title.setText ({}, dontSendNotification);
         soloBtn.setToggleState (false, dontSendNotification);
         scWarning.setVisible (false);
         resized();
@@ -172,7 +191,6 @@ void BandPanel::setBand (int b)
     auto id = [b] (const char* n) { return PrismEQProcessor::pid (b, n); };
     onAtt     = std::make_unique<BA> (s, id ("on"), onBtn);
     dynOnAtt  = std::make_unique<BA> (s, id ("dynon"), dynOnBtn);
-    typeAtt   = std::make_unique<CA> (s, id ("type"), typeBox);
     slopeAtt  = std::make_unique<CA> (s, id ("slope"), slopeBox);
     stereoAtt = std::make_unique<CA> (s, id ("stereo"), stereoBox);
     detAtt    = std::make_unique<CA> (s, id ("det"), detBox);
@@ -185,9 +203,7 @@ void BandPanel::setBand (int b)
     atkAtt    = std::make_unique<SA> (s, id ("atk"), atk);
     relAtt    = std::make_unique<SA> (s, id ("rel"), rel);
 
-    const Colour c = bandColour (b);
-    for (auto* k : { &freq, &gain, &q, &dyn, &thr, &atk, &rel })
-        k->setColour (Slider::rotarySliderFillColourId, c);
+    updateAccent();
 
     refreshEnablement();
     resized();
@@ -197,6 +213,7 @@ void BandPanel::setBand (int b)
 void BandPanel::refreshEnablement()
 {
     if (band < 0) return;
+    updateAccent();
     const auto& p = proc.bp[(size_t) band];
     const int t = (int) p.type->load();
     const bool g = eq::hasGain (t);
@@ -223,8 +240,8 @@ void BandPanel::setSelectionCount (int n)
 {
     selCount = n;
     if (band < 0) return;
-    String s = "Bande " + String (band + 1);
-    if (n > 1) s << u8 ("  (+") << (n - 1) << u8 (" sélectionnée") << (n > 2 ? "s" : "") << ")";
+    String s = String (band + 1) + "  " + PrismEQProcessor::typeNames()[(int) proc.bp[(size_t) band].type->load()];
+    if (n > 1) s << u8 ("  (+") << (n - 1) << ")";
     if (title.getText() != s) title.setText (s, dontSendNotification);
 }
 
@@ -232,24 +249,33 @@ void BandPanel::paint (Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (1.0f);
     g.setColour (kPanel);
-    g.fillRoundedRectangle (r, 6.0f);
+    g.fillRoundedRectangle (r, 10.0f);
     if (band >= 0)
     {
-        g.setColour (bandColour (band));
-        g.fillRoundedRectangle (r.withWidth (5.0f), 2.5f);
-        // frame around the dynamic section
-        if (! dynArea.isEmpty())
+        // the band's light falls on its panel
         {
-            g.setColour (Colours::white.withAlpha (0.06f));
-            g.fillRoundedRectangle (dynArea.toFloat(), 5.0f);
+            Graphics::ScopedSaveState clip (g);
+            Path shape;
+            shape.addRoundedRectangle (r, 10.0f);
+            g.reduceClipRegion (shape);
+            g.setGradientFill (ColourGradient (accent.withAlpha (0.16f), r.getX(), r.getY(), accent.withAlpha (0.0f), r.getX() + 300.0f, r.getY() + 60.0f, false));
+            g.fillRect (r);
+        }
+        if (! dynArea.isEmpty())   // the dynamic section
+        {
+            g.setColour (Colours::white.withAlpha (0.045f));
+            g.fillRoundedRectangle (dynArea.toFloat(), 8.0f);
         }
     }
     else
     {
-        g.setColour (kText.withAlpha (0.5f));
+        auto t = r.withSizeKeepingCentre (r.getWidth() - 40.0f, 50.0f);
+        g.setColour (Colours::white.withAlpha (0.9f));
+        g.setFont (Font (FontOptions (17.0f, Font::bold)));
+        g.drawText (u8 ("Aucune bande sélectionnée"), t.removeFromTop (26.0f), Justification::centred);
+        g.setColour (kText);
         g.setFont (Font (FontOptions (13.0f)));
-        g.drawText (u8 ("Double-cliquez sur la courbe pour créer une bande, puis cliquez sur son point pour la régler ici."),
-                    r.withTrimmedLeft (230.0f).reduced (10.0f, 0.0f), Justification::centredLeft);
+        g.drawText (u8 ("Cliquez sur un point du graphique pour le régler ici."), t, Justification::centred);
     }
 }
 
@@ -257,18 +283,20 @@ void BandPanel::resized()
 {
     auto r = getLocalBounds().reduced (14, 10);
     auto left = r.removeFromLeft (190);
-    title.setBounds (left.removeFromTop (22));
+    title.setBounds (left.removeFromTop (20).translated (-4, 0));
+    left.removeFromTop (4);
+    auto row = left.removeFromTop (22);
+    onBtn.setBounds (row.removeFromLeft (52));
+    soloBtn.setBounds (row.removeFromLeft (54));
+    delBtn.setBounds (row.withTrimmedLeft (4));
     left.removeFromTop (6);
-    auto row = left.removeFromTop (24);
-    onBtn.setBounds (row.removeFromLeft (48));
-    soloBtn.setBounds (row.removeFromLeft (52));
-    delBtn.setBounds (row.withTrimmedLeft (6));
-    left.removeFromTop (6);
-    typeBox.setBounds (left.removeFromTop (24));
+    shapes.setBounds (left.removeFromTop (55));
     left.removeFromTop (6);
     row = left.removeFromTop (24);
-    slopeBox.setBounds (row.removeFromLeft (row.getWidth() / 2 - 3));
-    stereoBox.setBounds (row.withTrimmedLeft (6));
+    slopeBox.setBounds (row.removeFromLeft (row.getWidth() / 2 - 2));
+    stereoBox.setBounds (row.withTrimmedLeft (4));
+    for (Component* c : std::initializer_list<Component*> { &title, &onBtn, &soloBtn, &delBtn, &shapes, &slopeBox, &stereoBox })
+        c->setVisible (band >= 0);
 
     r.removeFromLeft (10);
     const bool show = band >= 0;

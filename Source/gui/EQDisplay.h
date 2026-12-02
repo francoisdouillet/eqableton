@@ -11,6 +11,8 @@
 // Interactive EQ graph: spectrum, band curves, draggable band nodes.
 //
 // Mouse / keyboard:
+//   drag the curve       create a Bell band under the mouse (the curve follows the hand)
+//   drag side handles    width (Q) of the selected band
 //   double-click empty   create a Bell band          double-click node   band on/off
 //   drag node            frequency + gain (Q for cut/notch/pass types), Shift = fine
 //   wheel on node        Q (all selected bands if the node is selected)
@@ -64,9 +66,17 @@ public:
     void setFrozen (bool f) { pre.setFrozen (f); post.setFrozen (f); repaint(); }
     bool isFrozen() const   { return post.isFrozen(); }
 
+    // geometry, for the simulated-mouse checks (Tests/GestureCheck.h)
+    float testFreqToX (double f) const { return freqToX (f); }
+    float testGainToY (double g) const { return gainToY (g); }
+    juce::Point<float> testHandle (int side) const { return handlePos (primary, side); }
+
 private:
     void timerCallback() override;
-    juce::Rectangle<float> plotArea() const;
+    juce::Rectangle<float> plotArea() const { return plot; }
+    juce::Rectangle<float> computePlotArea() const;
+    juce::Rectangle<float> plot;              // cached: read for every point drawn
+    static constexpr float kZoneHeight = 20.0f;
     float freqToX (double f) const;
     double xToFreq (float x) const;
     float gainToY (double g) const;
@@ -84,7 +94,7 @@ private:
     void showBandMenu (int b);
     void computeCurves();
     void drawGrid (juce::Graphics&);
-    void drawSpectrum (juce::Graphics&, const eq::SpectrumAnalyzer&, juce::Colour);
+    void drawSpectrum (juce::Graphics&, const eq::SpectrumAnalyzer&, juce::Colour, bool prism);
     void drawPeaks (juce::Graphics&);
     eq::AnalyzerSettings analyzerSettings() const;
     int stateInt (const char* name, int def) const;
@@ -139,6 +149,30 @@ private:
 
     std::array<bool, kNumBands> selected {};
     int primary = -1, hovered = -1, hoveredPeak = -1;
+
+    // Colour of a band = colour of its frequency (see Theme.h)
+    juce::Colour bandColour (int b) const;
+    juce::ColourGradient prismGradient (float alpha) const;   // the frequency colours across the plot
+    void drawZones (juce::Graphics&);
+    void drawTotalCurve (juce::Graphics&, float zeroY);
+
+    // grabbing the summed curve to create a band
+    float curveY (const std::vector<float>& curve, float x) const;
+    bool hitCurve (juce::Point<float>) const;
+    void startNewBandDrag (double freq, double gain, float q);
+    bool hoveredCurve = false, pendingCurveGrab = false;
+
+    // side handles of the selected band: drag them apart or together to change Q
+    bool hasWidthHandles (int b) const;
+    juce::Point<float> handlePos (int b, int side) const;      // side = -1 / +1
+    int hitHandle (juce::Point<float>) const;                  // 0 = none, -1 / +1
+    int hoveredHandle = 0, draggedHandle = 0, handleBand = -1;
+    float handleGrabOffset = 0.0f;
+
+    // small animations (updated by the timer)
+    std::array<float, kNumBands> nodeGrow {}, nodePulse {}, nodeEnergy {};   // hover size, birth ring, level of the sound there
+    std::array<bool, kNumBands> wasUsed {};
+    void animate();
 
     // dragging nodes
     bool draggingNodes = false;

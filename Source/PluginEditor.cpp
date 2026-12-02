@@ -31,6 +31,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
     {
         s->setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
         s->setTextBoxStyle (Slider::TextBoxBelow, false, 80, 18);
+        s->setRepaintsOnMouseActivity (true);
         content.addAndMakeVisible (*s);
     }
     inSlider.setDoubleClickReturnValue (true, 0.0);
@@ -70,7 +71,6 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
 
     freezeBtn.setButtonText ("Geler");
     freezeBtn.setTooltip (u8 ("Figer le spectre pour l'examiner (l'audio n'est pas affecté)"));
-    freezeBtn.setColour (TextButton::buttonOnColourId, Colour (0xff3d7ea6));
     freezeBtn.onClick = [this] { display.setFrozen (! display.isFrozen()); freezeBtn.setToggleState (display.isFrozen(), dontSendNotification); };
     content.addAndMakeVisible (freezeBtn);
 
@@ -380,12 +380,28 @@ void PrismEQEditor::resized()
 void PrismEQEditor::paintContent (Graphics& g)
 {
     g.fillAll (kBg);
-    auto top = content.getLocalBounds().removeFromTop (42).reduced (14, 0);
-    g.setColour (kAccent);
-    g.setFont (Font (FontOptions (21.0f, Font::bold)));
-    g.drawText ("Prism", top, Justification::centredLeft);
+    // the globals on the right share the look of the band panel
+    g.setColour (kPanel);
+    g.fillRoundedRectangle (globalsArea.toFloat(), 10.0f);
+
+    // logo: white light enters the prism, the colours of the sound leave it
+    const Point<float> c (27.0f, 22.0f);
     g.setColour (Colours::white);
-    g.drawText ("EQ", top.withTrimmedLeft (58), Justification::centredLeft);
+    g.drawLine (8.0f, 26.0f, c.x - 4.0f, 21.0f, 1.8f);
+    for (int i = 0; i < 5; ++i)
+    {
+        g.setColour (freqColour (40.0 * std::pow (4.2, i)));
+        g.drawLine (c.x + 4.0f, 20.5f + (float) i * 0.7f, 49.0f, 16.0f + (float) i * 3.6f, 2.2f);
+    }
+    Path tri;
+    tri.addTriangle (c.x, 11.0f, c.x - 10.5f, 30.0f, c.x + 10.5f, 30.0f);
+    g.setColour (kBg);
+    g.fillPath (tri);
+    g.setColour (Colours::white);
+    g.strokePath (tri, PathStrokeType (1.8f, PathStrokeType::curved, PathStrokeType::rounded));
+
+    g.setFont (Font (FontOptions (18.0f, Font::bold)));
+    g.drawText ("PrismEQ", Rectangle<int> (56, 0, 84, 42), Justification::centredLeft);
 }
 
 void PrismEQEditor::layoutContent()
@@ -394,33 +410,35 @@ void PrismEQEditor::layoutContent()
     auto top = r.removeFromTop (42).reduced (14, 8);
 
     // left: title, presets (+ undo / redo / A-B, step 8b)
-    top.removeFromLeft (100);
-    presetBtn.setBounds (top.removeFromLeft (190));
+    // (everything fits from the minimum width of 1000 px: the preset button takes what is left)
+    top.removeFromLeft (126);
+    presetBtn.setBounds (top.removeFromLeft (jlimit (90, 200, top.getWidth() - 750)));
     top.removeFromLeft (6);
     leftToolsArea = top;   // laid out by layoutLeftTools()
     layoutLeftTools();
 
     // right: display range, analyzer, bypass, enlarge
-    rangeBox.setBounds (top.removeFromRight (90));
-    top.removeFromRight (8);
-    analyzerSettingsBtn.setBounds (top.removeFromRight (74));
+    rangeBox.setBounds (top.removeFromRight (74));
     top.removeFromRight (4);
-    freezeBtn.setBounds (top.removeFromRight (58));
+    analyzerSettingsBtn.setBounds (top.removeFromRight (70));
     top.removeFromRight (4);
-    analyzerBox.setBounds (top.removeFromRight (112));
-    top.removeFromRight (12);
+    freezeBtn.setBounds (top.removeFromRight (50));
+    top.removeFromRight (4);
+    analyzerBox.setBounds (top.removeFromRight (94));
+    top.removeFromRight (10);
     bypassBtn.setBounds (top.removeFromRight (80));
+    top.removeFromRight (4);
+    enlargeBtn.setBounds (top.removeFromRight (50));
     top.removeFromRight (6);
-    enlargeBtn.setBounds (top.removeFromRight (80));
-    top.removeFromRight (12);
-    charBox.setBounds (top.removeFromRight (156));
+    charBox.setBounds (top.removeFromRight (138));
 
     auto bottom = r.removeFromBottom (176).reduced (10, 8);
     auto globals = bottom.removeFromRight (240);
     bottom.removeFromRight (8);
     panel.setBounds (bottom);
+    globalsArea = globals.reduced (0, 1);
 
-    globals = globals.reduced (6, 4);
+    globals = globals.reduced (10, 8);
     auto phaseRow = globals.removeFromTop (22);
     if (resBox.isVisible())
     {

@@ -41,7 +41,7 @@ private:
     void layoutContent();
 
     PresetManager presets;
-    juce::Rectangle<int> leftToolsArea;
+    juce::Rectangle<int> leftToolsArea, globalsArea;
     IconButton undoBtn { IconButton::Icon::Undo }, redoBtn { IconButton::Icon::Redo };
     juce::TextButton abBtn, copyAbBtn;
 

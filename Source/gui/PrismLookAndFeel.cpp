@@ -7,24 +7,30 @@ using namespace theme;
 PrismLookAndFeel::PrismLookAndFeel()
 {
     setColour (ResizableWindow::backgroundColourId, kBg);
-    setColour (Slider::textBoxTextColourId, kText);
+    setColour (Slider::textBoxTextColourId, Colours::white.withAlpha (0.92f));
     setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
     setColour (Slider::textBoxBackgroundColourId, Colours::transparentBlack);
     setColour (Slider::rotarySliderFillColourId, kAccent);
-    setColour (ComboBox::backgroundColourId, Colour (0xff222630));
-    setColour (ComboBox::outlineColourId, Colour (0xff333845));
-    setColour (ComboBox::textColourId, kText);
+    setColour (ComboBox::backgroundColourId, kControl);
+    setColour (ComboBox::outlineColourId, Colours::transparentBlack);
+    setColour (ComboBox::textColourId, kText.brighter (0.3f));
     setColour (ComboBox::arrowColourId, kText);
-    setColour (PopupMenu::backgroundColourId, Colour (0xff1d2028));
-    setColour (PopupMenu::highlightedBackgroundColourId, kAccent.withAlpha (0.3f));
-    setColour (PopupMenu::textColourId, kText);
+    setColour (PopupMenu::backgroundColourId, Colour (0xff242332));
+    setColour (PopupMenu::highlightedBackgroundColourId, kControlHot.brighter (0.15f));
+    setColour (PopupMenu::textColourId, kText.brighter (0.3f));
     setColour (PopupMenu::highlightedTextColourId, Colours::white);
+    setColour (PopupMenu::headerTextColourId, Colours::white);
     setColour (Label::textColourId, kText);
-    setColour (TextButton::buttonColourId, Colour (0xff2a2e38));
-    setColour (TextButton::textColourOffId, kText);
-    setColour (ToggleButton::textColourId, kText);
+    setColour (TextButton::buttonColourId, kControl);
+    setColour (TextButton::buttonOnColourId, kAccent);
+    setColour (TextButton::textColourOffId, kText.brighter (0.3f));
+    setColour (TextButton::textColourOnId, kInk);
+    setColour (ToggleButton::textColourId, kText.brighter (0.2f));
     setColour (ToggleButton::tickColourId, kAccent);
     setColour (ToggleButton::tickDisabledColourId, kGridStrong);
+    setColour (TooltipWindow::backgroundColourId, Colour (0xff2b2a3b));
+    setColour (TooltipWindow::textColourId, Colours::white.withAlpha (0.92f));
+    setColour (TooltipWindow::outlineColourId, kGridStrong);
 }
 
 void PrismLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos,
@@ -34,32 +40,95 @@ void PrismLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h
     const float radius = jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto c = bounds.getCentre();
     const float ang = a0 + pos * (a1 - a0);
-    const float arcR = radius - 3.0f;
+    const float arcR = radius - 4.0f;
     const bool enabled = s.isEnabled();
+    const bool hot = enabled && s.isMouseOverOrDragging (true);
+    const Colour fill = s.findColour (Slider::rotarySliderFillColourId);
 
     Path bg;
     bg.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, a1, true);
-    g.setColour (Colour (0xff2a2e37));
-    g.strokePath (bg, PathStrokeType (4.0f, PathStrokeType::curved, PathStrokeType::rounded));
+    g.setColour (kControl.withMultipliedAlpha (enabled ? 1.0f : 0.5f));
+    g.strokePath (bg, PathStrokeType (5.0f, PathStrokeType::curved, PathStrokeType::rounded));
 
-    if (enabled)
+    // body: a flat disc that lifts when the mouse is on it
+    const float kr = jmax (4.0f, radius - 11.0f);
+    g.setColour (hot ? kControlHot : kControl.withMultipliedBrightness (enabled ? 1.0f : 0.8f));
+    g.fillEllipse (c.x - kr, c.y - kr, kr * 2.0f, kr * 2.0f);
+
+    if (! enabled) return;
+
+    // value arc: from 0 for +/- values, with a soft glow in the band's colour
+    const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
+    const float from = bipolar ? a0 + (float) s.valueToProportionOfLength (0.0) * (a1 - a0) : a0;
+    if (std::abs (ang - from) > 0.01f)
     {
-        const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
-        const float from = bipolar ? a0 + (float) s.valueToProportionOfLength (0.0) * (a1 - a0) : a0;
         Path val;
         val.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, jmin (from, ang), jmax (from, ang), true);
-        g.setColour (s.findColour (Slider::rotarySliderFillColourId));
-        g.strokePath (val, PathStrokeType (4.0f, PathStrokeType::curved, PathStrokeType::rounded));
+        g.setColour (fill.withAlpha (hot ? 0.30f : 0.16f));
+        g.strokePath (val, PathStrokeType (10.0f, PathStrokeType::curved, PathStrokeType::rounded));
+        g.setColour (fill);
+        g.strokePath (val, PathStrokeType (5.0f, PathStrokeType::curved, PathStrokeType::rounded));
     }
 
-    const float kr = radius - 9.0f;
-    g.setColour (Colour (0xff20242c));
-    g.fillEllipse (c.x - kr, c.y - kr, kr * 2.0f, kr * 2.0f);
-    g.setColour (Colour (0xff363b47));
-    g.drawEllipse (c.x - kr, c.y - kr, kr * 2.0f, kr * 2.0f, 1.0f);
-
-    g.setColour (enabled ? Colours::white.withAlpha (0.85f) : kGridStrong);
-    const Point<float> p1 = c.getPointOnCircumference (kr * 0.35f, ang), p2 = c.getPointOnCircumference (kr * 0.9f, ang);
-    g.drawLine ({ p1, p2 }, 2.0f);
+    const Point<float> p1 = c.getPointOnCircumference (kr * 0.45f, ang), p2 = c.getPointOnCircumference (kr * 0.88f, ang);
+    Path pointer;
+    pointer.addLineSegment ({ p1, p2 }, 0.1f);
+    g.setColour (Colours::white);
+    g.strokePath (pointer, PathStrokeType (3.0f, PathStrokeType::curved, PathStrokeType::rounded));
 }
 
+// Pill switch + text
+void PrismLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool over, bool)
+{
+    const bool on = b.getToggleState();
+    const float alpha = b.isEnabled() ? 1.0f : 0.35f;
+    const float h = 14.0f, w = 24.0f;
+    Rectangle<float> pill (1.0f, ((float) b.getHeight() - h) * 0.5f, w, h);
+    const Colour onCol = b.findColour (ToggleButton::tickColourId);
+
+    g.setColour ((on ? onCol : (over ? kControlHot.brighter (0.15f) : kControlHot)).withMultipliedAlpha (alpha));
+    g.fillRoundedRectangle (pill, h * 0.5f);
+    const float d = h - 4.0f;
+    g.setColour ((on ? kInk : kText).withMultipliedAlpha (alpha));
+    g.fillEllipse (on ? pill.getRight() - d - 2.0f : pill.getX() + 2.0f, pill.getY() + 2.0f, d, d);
+
+    g.setColour ((on ? Colours::white : b.findColour (ToggleButton::textColourId)).withMultipliedAlpha (alpha));
+    g.setFont (Font (FontOptions (13.0f)));
+    g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft ((int) w + 6), Justification::centredLeft, 1);
+}
+
+void PrismLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour& base, bool over, bool down)
+{
+    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    Colour c = b.getToggleState() ? b.findColour (TextButton::buttonOnColourId) : base;
+    if (b.isEnabled()) c = down ? c.brighter (0.25f) : over ? c.brighter (0.12f) : c;
+    else c = c.withMultipliedAlpha (0.5f);
+    g.setColour (c);
+    g.fillRoundedRectangle (r, 6.0f);
+}
+
+Font PrismLookAndFeel::getTextButtonFont (TextButton&, int height) { return Font (FontOptions (jmin (13.0f, (float) height * 0.6f))); }
+
+void PrismLookAndFeel::drawComboBox (Graphics& g, int w, int h, bool, int, int, int, int, ComboBox& box)
+{
+    auto r = Rectangle<int> (0, 0, w, h).toFloat().reduced (0.5f);
+    const bool hot = box.isEnabled() && box.isMouseOver (true);
+    g.setColour (hot ? kControlHot : box.findColour (ComboBox::backgroundColourId).withMultipliedAlpha (box.isEnabled() ? 1.0f : 0.5f));
+    g.fillRoundedRectangle (r, 6.0f);
+
+    const float ax = (float) w - 12.0f, ay = (float) h * 0.5f;
+    Path p;
+    p.startNewSubPath (ax - 3.5f, ay - 1.8f);
+    p.lineTo (ax, ay + 1.8f);
+    p.lineTo (ax + 3.5f, ay - 1.8f);
+    g.setColour (box.findColour (ComboBox::arrowColourId).withAlpha (box.isEnabled() ? 0.9f : 0.3f));
+    g.strokePath (p, PathStrokeType (1.6f, PathStrokeType::curved, PathStrokeType::rounded));
+}
+
+void PrismLookAndFeel::positionComboBoxText (ComboBox& box, Label& l)
+{
+    l.setBounds (3, 1, box.getWidth() - 22, box.getHeight() - 2);
+    l.setFont (getComboBoxFont (box));
+}
+
+Font PrismLookAndFeel::getComboBoxFont (ComboBox& box) { return Font (FontOptions (jmin (13.0f, (float) box.getHeight() * 0.62f))); }
