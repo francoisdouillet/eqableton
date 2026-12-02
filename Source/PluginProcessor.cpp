@@ -59,10 +59,10 @@ void PrismEQProcessor::updatePhaseEngine (bool force)
             const auto& p = bp[(size_t) b];
             if (p.used->load() < 0.5f || p.on->load() < 0.5f || (int) p.type->load() == eq::AllPass) continue;
             eq::FirBand fb;
-            fb.type = (int) p.type->load(); fb.slope = (int) p.slope->load(); fb.mode = (int) p.stereo->load();
+            fb.type = (int) p.type->load(); fb.slope = eq::Slope (p.slope->load()); fb.mode = (int) p.stereo->load();
             fb.freq = p.freq->load(); fb.gainDb = p.gain->load() * scale; fb.q = p.q->load();
             firBands.push_back (fb);
-            key.insert (key.end(), { (float) fb.type, (float) fb.slope, (float) fb.mode, (float) fb.freq, (float) fb.gainDb, (float) fb.q });
+            key.insert (key.end(), { (float) fb.type, (float) fb.slope.db, (float) fb.mode, (float) fb.freq, (float) fb.gainDb, (float) fb.q });
         }
 
     if (! force && key == lastFirKey) return;
@@ -74,9 +74,15 @@ void PrismEQProcessor::updatePhaseEngine (bool force)
     if (mode != 0)
     {
         const auto k = eq::designFir (firBands, rate, N, mode == 2);
-        auto toBuffer = [N] (const std::vector<float>& a, const std::vector<float>& b)
+        // one extra zero sample in linear phase: the audio thread can then tell the kernels of the two
+        // modes apart by their length (see awaitKernel)
+        const int irSize = N + (mode == 2 ? 1 : 0);
+        pubIrSize.store (irSize);
+        pubCrossIrSize.store (k.cross ? irSize : 0);
+        auto toBuffer = [N, irSize] (const std::vector<float>& a, const std::vector<float>& b)
         {
-            AudioBuffer<float> buf (2, N);
+            AudioBuffer<float> buf (2, irSize);
+            buf.clear();
             buf.copyFrom (0, 0, a.data(), N);
             buf.copyFrom (1, 0, b.data(), N);
             return buf;
@@ -134,7 +140,7 @@ float PrismEQProcessor::computeAutoGainDb (const std::array<BandParams, kNumBand
         active[(size_t) b] = p.used->load() > 0.5f && p.on->load() > 0.5f;
         if (! active[(size_t) b]) continue;
         any = true;
-        cas[(size_t) b] = eq::design ((int) p.type->load(), p.freq->load(), p.gain->load() * scale, p.q->load(), (int) p.slope->load(), sampleRate);
+        cas[(size_t) b] = eq::design ((int) p.type->load(), p.freq->load(), p.gain->load() * scale, p.q->load(), eq::Slope (p.slope->load()), sampleRate);
     }
     if (! any) return 0.0f;
 
@@ -355,10 +361,23 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
         // a delaying engine (linear FIR, spectral STFT) only outputs sound `latency` samples after
         // its reset: stay muted until then, so the sound fades in instead of starting abruptly
         holdSilence = activeLatency;
+        // the new kernel is prepared by a background thread: never fade in before it has arrived
+        awaitKernel = activeMode != 0 ? (int) (2.0 * sr) : 0;
     }
     if (! switching && modeFade.getTargetValue() < 1.0f)
     {
-        if (holdSilence <= 0) modeFade.setTargetValue (1.0f);
+        if (awaitKernel > 0)
+        {
+            const int cross = pubCrossIrSize.load();
+            if (convDirect->getCurrentIRSize() == pubIrSize.load() && (cross == 0 || convCross->getCurrentIRSize() == cross))
+            {
+                // it starts empty (silent for its latency) and JUCE fades the previous one out over 50 ms
+                awaitKernel = 0;
+                holdSilence = jmax (activeLatency, (int) (0.05 * sr));
+            }
+            else awaitKernel -= n;
+        }
+        else if (holdSilence <= 0) modeFade.setTargetValue (1.0f);
         else holdSilence -= n;
     }
     const bool fir = activeMode != 0;
@@ -429,7 +448,7 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
             eq::BandSettings s;
             s.active = p.used->load() > 0.5f && p.on->load() > 0.5f;
             s.type   = (int) p.type->load();
-            s.slope  = (int) p.slope->load();
+            s.slope  = eq::Slope (p.slope->load());
             s.mode   = (int) p.stereo->load();
             s.freq   = p.freq->load();
             s.gainDb = p.gain->load() * scale;
@@ -668,7 +687,7 @@ void PrismEQProcessor::applyFactoryPreset (int index)
     {
         set (b, "type", (float) band.type);  set (b, "freq", band.freq);
         set (b, "gain", band.gain);          set (b, "q", band.q);
-        set (b, "slope", (float) band.slope);
+        set (b, "slope", (float) eq::slopeFromIndex (band.slope).db);
         if (band.dyn)
         {
             set (b, "dynon", 1.0f);   set (b, "dyn", band.range);  set (b, "thr", band.threshold);
@@ -680,9 +699,21 @@ void PrismEQProcessor::applyFactoryPreset (int index)
     setPresetName (index == 0 ? String() : String::fromUTF8 (list[(size_t) index].name));
 }
 
-void PrismEQProcessor::applyStateTree (const ValueTree& tree)
+void PrismEQProcessor::applyStateTree (const ValueTree& source)
 {
+    auto tree = source.createCopy();
     const int version = tree.getProperty ("stateVersion", 1);   // 1.0.0 saved no version
+
+    // up to v8: the slope was a step index, and only cuts used it. Convert the index to dB/oct, and
+    // give every other shape the 12 dB/oct it really had, so that old projects sound the same.
+    if (version < 9)
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            auto slope = tree.getChildWithProperty ("id", params::bandId (b, "slope"));
+            if (! slope.isValid()) continue;
+            const int type = (int) tree.getChildWithProperty ("id", params::bandId (b, "type")).getProperty ("value", 0);
+            slope.setProperty ("value", eq::isCut (type) ? eq::slopeFromIndex ((int) slope.getProperty ("value", 1)).db : 12.0, nullptr);
+        }
 
     apvts.replaceState (tree);
 

@@ -32,6 +32,12 @@ struct Mouse
     void down (juce::Point<float> p, int n = 1) { downPos = p; dragged = false; d.mouseDown (event (p, juce::ModifierKeys::leftButtonModifier, n)); }
     void drag (juce::Point<float> p)            { dragged = true; d.mouseDrag (event (p, juce::ModifierKeys::leftButtonModifier)); }
     void up (juce::Point<float> p)              { d.mouseUp (event (p, juce::ModifierKeys::leftButtonModifier)); }
+    void wheel (juce::Point<float> p, float delta, int mods)
+    {
+        juce::MouseWheelDetails w {};
+        w.deltaY = delta;
+        d.mouseWheelMove (event (p, mods), w);
+    }
     void doubleClick (juce::Point<float> p)     { d.mouseDoubleClick (event (p, juce::ModifierKeys::leftButtonModifier, 2)); }
 };
 
@@ -96,7 +102,7 @@ inline int run (const juce::File& pictures)
     // where another band already lifts the curve, the new band only adds what the hand adds
     paint();
     const double f2 = 420.0;
-    const double before = eq::magnitudeDb (eq::design (eq::Bell, 300.0, proc.bp[0].gain->load(), 1.0, 1, 48000.0), f2, 48000.0);
+    const double before = eq::magnitudeDb (eq::design (eq::Bell, 300.0, proc.bp[0].gain->load(), 1.0, eq::kSlope12, 48000.0), f2, 48000.0);
     const juce::Point<float> on (d->testFreqToX (f2), d->testGainToY (before));
     m.move (on); m.down (on); m.drag (on.translated (0, px3dB)); m.up (on.translated (0, px3dB));
     check ("Tirer la courbe deja relevee : 2e bande de -3 dB (pas de saut)", count() == 2 && std::abs (proc.bp[1].gain->load() + 3.0f) < 0.15f,
@@ -146,11 +152,33 @@ inline int run (const juce::File& pictures)
     m.move (l0); m.down (l0); m.drag (l1); m.up (l1);
     check ("Glisser dans le vide : selection au lasso conservee", d->numSelected() == 2 && count() == 3, juce::String (d->numSelected()));
 
+    // Shift + wheel on a node: slope
+    d->selectOnly (0);
+    paint();
+    const juce::Point<float> node (d->testFreqToX (proc.bp[0].freq->load()), d->testGainToY (proc.bp[0].gain->load()));
+    const float qBefore = proc.bp[0].q->load();
+    m.move (node);
+    m.wheel (node, 0.25f, juce::ModifierKeys::shiftModifier);
+    const float s1 = proc.bp[0].slope->load();
+    check ("Maj+molette sur une Cloche : pente plus raide, entre deux anciens crans, Q inchange",
+           s1 > 12.0f && s1 < 18.0f && proc.bp[0].q->load() == qBefore, juce::String (s1, 1) + " dB/oct");
+    for (int i = 0; i < 40; ++i) m.wheel (node, 0.25f, juce::ModifierKeys::shiftModifier);
+    check ("... plafonnee a 96 dB/oct (pas de Brickwall sur une Cloche)", proc.bp[0].slope->load() == 96.0f, juce::String (proc.bp[0].slope->load(), 1));
+    for (int i = 0; i < 40; ++i) m.wheel (node, -0.25f, juce::ModifierKeys::shiftModifier);
+    check ("... et jamais sous 12 dB/oct", proc.bp[0].slope->load() == 12.0f, juce::String (proc.bp[0].slope->load(), 1));
+    for (int i = 0; i < 8; ++i) m.wheel (node, 0.25f, juce::ModifierKeys::shiftModifier);
+    if (auto* p = proc.apvts.getParameter (PrismEQProcessor::pid (0, "q"))) p->setValueNotifyingHost (p->convertTo0to1 (1.0f));
+    picture ("5-cloche-raide");
+    if (auto* p = proc.apvts.getParameter (PrismEQProcessor::pid (0, "type"))) p->setValueNotifyingHost (p->convertTo0to1 ((float) eq::LowCut));
+    for (int i = 0; i < 40; ++i) m.wheel (node.withY (d->testGainToY (0.0)), 0.25f, juce::ModifierKeys::shiftModifier);
+    check ("Coupe-bas : Maj+molette va jusqu'a Brickwall", proc.bp[0].slope->load() == 120.0f, juce::String (proc.bp[0].slope->load(), 1));
+    if (auto* p = proc.apvts.getParameter (PrismEQProcessor::pid (0, "slope"))) p->setValueNotifyingHost (p->convertTo0to1 (31.5f));
+
     // smallest window, linear phase (one more menu): everything must still fit
     if (auto* p = proc.apvts.getParameter ("phasemode")) p->setValueNotifyingHost (1.0f);
     d->selectOnly (0);
     ed->setSize (1000, 560);
-    picture ("5-petite-fenetre");
+    picture ("6-petite-fenetre");
 
     ed.reset();
     std::cout << (fails == 0 ? "Gestes : tout est bon" : "Gestes : " + juce::String (fails) + " echec(s)") << std::endl;

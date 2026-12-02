@@ -11,7 +11,8 @@ namespace eq
 struct BandSettings
 {
     bool active = false;          // band exists and is switched on
-    int type = Bell, slope = 1, mode = StereoBoth;
+    int type = Bell, mode = StereoBoth;
+    Slope slope = kSlope12;
     double freq = 1000, gainDb = 0, q = 1;
 
     // dynamic EQ
@@ -27,8 +28,8 @@ struct BandSettings
 // One EQ band: parameter smoothing, coefficient updates, dynamic gain and
 // stereo routing. Real-time safe: no allocation, no locks.
 //
-// Click-free structural changes: frequency, gain and Q are smoothed, but a change
-// of filter type, slope, routing or on/off cannot be smoothed (the filter
+// Click-free structural changes: frequency, gain, Q and slope (between two whole orders)
+// are smoothed, but a change of filter type, order, routing or on/off cannot be smoothed (the filter
 // structure changes). For those, the band keeps the previous filter running
 // and crossfades from its output to the new filter's output over kFadeSeconds.
 // Changes arriving during a crossfade are applied when it ends (<= 20 ms later).
@@ -72,6 +73,7 @@ private:
     double fade = 1.0;            // 0 -> 1 during a crossfade from old to cur
     DynamicDetector detector;
     double freq = 1000, gain = 0, q = 1, designedDyn = 0;
-    int type = -1, slope = -1;
+    int type = -1, layout = -1;   // layout: see slopeLayout()
+    double slope = 12;
 };
 } // namespace eq

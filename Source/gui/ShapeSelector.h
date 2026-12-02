@@ -70,7 +70,7 @@ private:
                               : eq::analogMagnitudeDb (type, type == eq::LowCut ? 300.0 : type == eq::HighCut ? 3200.0 : 1000.0,
                                                        eq::hasGain (type) ? (type == eq::Bell ? 12.0 : 10.0) : 0.0,
                                                        type == eq::Notch ? 1.0 : type == eq::BandPass ? 1.0 : type == eq::Bell ? 1.4 : 0.71,
-                                                       cut ? 3 : 1, f);
+                                                       eq::Slope (cut ? 24.0 : 12.0), f);
                 if (type == eq::Bell) db -= 5.0;
                 if (type == eq::LowShelf || type == eq::HighShelf) db -= 5.0;
                 if (! eq::hasGain (type) && type != eq::AllPass) db += 8.0;

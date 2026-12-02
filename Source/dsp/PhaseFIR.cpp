@@ -95,10 +95,15 @@ FirKernels designFir (const std::vector<FirBand>& bands, double sr, int N, bool 
         for (const auto& b : bands)
         {
             std::vector<double> mag ((size_t) half + 1);
+            const AnalogCurve curve (b.type, b.freq, b.gainDb, b.q, b.slope);
             for (int k = 0; k <= half; ++k)
-                mag[(size_t) k] = std::abs (analogResponse (b.type, b.freq, b.gainDb, b.q, b.slope, k * sr / N));
+                mag[(size_t) k] = curve.magnitude (k * sr / N);
             natural.push_back (minimumPhase (mag, N, fft, scale));
         }
+
+    std::vector<AnalogCurve> curves;
+    if (linear)
+        for (const auto& b : bands) curves.emplace_back (b.type, b.freq, b.gainDb, b.q, b.slope);
 
     for (int k = 0; k <= half; ++k)
     {
@@ -107,7 +112,7 @@ FirKernels designFir (const std::vector<FirBand>& bands, double sr, int N, bool 
         for (size_t i = 0; i < bands.size(); ++i)
         {
             const auto& b = bands[i];
-            const C h = linear ? C (std::abs (analogResponse (b.type, b.freq, b.gainDb, b.q, b.slope, f)), 0.0)
+            const C h = linear ? C (curves[i].magnitude (f), 0.0)
                                : natural[i][(size_t) k];
             t = mul (bandMatrix (b.mode, h), t);
         }

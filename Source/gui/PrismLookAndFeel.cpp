@@ -77,6 +77,24 @@ void PrismLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h
     g.strokePath (pointer, PathStrokeType (3.0f, PathStrokeType::curved, PathStrokeType::rounded));
 }
 
+// Bar sliders: the value written on a bar that fills up
+void PrismLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                                         Slider::SliderStyle style, Slider& s)
+{
+    if (style != Slider::LinearBar) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, minPos, maxPos, style, s); return; }
+    auto r = Rectangle<int> (x, y, w, h).toFloat().reduced (0.5f);
+    const float alpha = s.isEnabled() ? 1.0f : 0.5f;
+    g.setColour ((s.isEnabled() && s.isMouseOverOrDragging (true) ? kControlHot : kControl).withMultipliedAlpha (alpha));
+    g.fillRoundedRectangle (r, 6.0f);
+    if (! s.isEnabled()) return;
+    Graphics::ScopedSaveState clip (g);
+    Path shape;
+    shape.addRoundedRectangle (r, 6.0f);
+    g.reduceClipRegion (shape);
+    g.setColour (s.findColour (Slider::trackColourId).withAlpha (0.38f));
+    g.fillRect (r.withRight (pos));
+}
+
 // Pill switch + text
 void PrismLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool over, bool)
 {

@@ -184,7 +184,7 @@ int EQDisplay::applyBands (const std::vector<eq::SketchBand>& fitted)
         setParam (b, "freq", (float) jlimit (10.0, 30000.0, fb.freq));
         setParam (b, "gain", (float) jlimit (-30.0, 30.0, sc > 0.001f ? fb.gainDb / sc : 0.0));
         setParam (b, "q", (float) fb.q);
-        setParam (b, "slope", 1.0f);
+        setParam (b, "slope", 12.0f);
         setParam (b, "stereo", 0.0f);
         setParam (b, "dynon", 0.0f);
         setParam (b, "on", 1.0f);
@@ -562,12 +562,12 @@ bool EQDisplay::hasWidthHandles (int b) const
 // never hide under the node of a very narrow band.
 static constexpr float kHandleMargin = 16.0f;
 
-Point<float> EQDisplay::handlePos (int b, int side) const
+Point<float> EQDisplay::handlePos (int b, int dir) const
 {
     const auto& p = proc.bp[(size_t) b];
     const double halfOct = std::asinh (1.0 / (2.0 * p.q->load())) / std::log (2.0);
     const float pxPerOct = freqToX (2000.0) - freqToX (1000.0);
-    const float x = freqToX (p.freq->load()) + (float) side * (kHandleMargin + (float) halfOct * pxPerOct);
+    const float x = freqToX (p.freq->load()) + (float) dir * (kHandleMargin + (float) halfOct * pxPerOct);
     const float y = (int) p.type->load() == eq::Bell ? curveY (bandCurve[(size_t) b], x) : gainToY (0.0);
     return { x, jlimit (plot.getY() + 4.0f, plot.getBottom() - 4.0f, y) };
 }
@@ -575,8 +575,8 @@ Point<float> EQDisplay::handlePos (int b, int side) const
 int EQDisplay::hitHandle (Point<float> pos) const
 {
     if (! hasWidthHandles (primary)) return 0;
-    for (int side : { -1, 1 })
-        if (handlePos (primary, side).getDistanceFrom (pos) < 10.0f) return side;
+    for (int dir : { -1, 1 })
+        if (handlePos (primary, dir).getDistanceFrom (pos) < 10.0f) return dir;
     return 0;
 }
 
@@ -669,7 +669,7 @@ int EQDisplay::createBand (double f, double g)
         setParam (b, "freq", (float) jlimit (10.0, 30000.0, f));
         setParam (b, "gain", (float) jlimit (-30.0, 30.0, sc > 0.001f ? g / sc : 0.0));
         setParam (b, "q", 1.0f);
-        setParam (b, "slope", 1.0f);
+        setParam (b, "slope", 12.0f);
         setParam (b, "stereo", 0.0f);
         setParam (b, "dyn", 0.0f);
         setParam (b, "thr", -30.0f);
@@ -739,17 +739,17 @@ int EQDisplay::pasteBands()
 void EQDisplay::showBandMenu (int b)
 {
     const auto& p = proc.bp[(size_t) b];
-    const int type = (int) p.type->load(), slope = (int) p.slope->load(), mode = (int) p.stereo->load();
+    const int type = (int) p.type->load(), mode = (int) p.stereo->load();
     const int nSel = numSelected();
 
     PopupMenu m, types, slopes, st;
     for (int i = 0; i < PrismEQProcessor::typeNames().size(); ++i)   types.addItem (100 + i, PrismEQProcessor::typeNames()[i], true, i == type);
-    for (int i = 0; i < PrismEQProcessor::slopeNames().size(); ++i)  slopes.addItem (200 + i, PrismEQProcessor::slopeNames()[i], true, i == slope);
+    for (int i = 0; i < PrismEQProcessor::slopeNames().size(); ++i)  slopes.addItem (200 + i, PrismEQProcessor::slopeNames()[i], i < eq::kBrickwall || eq::isCut (type), std::abs (p.slope->load() - eq::slopeDb[i]) < 0.05);
     for (int i = 0; i < PrismEQProcessor::stereoNames().size(); ++i) st.addItem (300 + i, PrismEQProcessor::stereoNames()[i], true, i == mode);
 
     m.addSectionHeader ("Bande " + String (b + 1));
     m.addSubMenu ("Type", types);
-    m.addSubMenu ("Pente", slopes, eq::isCut (type));
+    m.addSubMenu ("Pente", slopes, eq::hasSlope (type));
     m.addSubMenu (u8 ("Placement stéréo"), st);
     m.addSeparator();
     m.addItem (1, p.on->load() > 0.5f ? u8 ("Désactiver (bypass)") : u8 ("Activer"));
@@ -766,7 +766,7 @@ void EQDisplay::showBandMenu (int b)
         if (safe == nullptr || r == 0) return;
         auto& self = *safe;
         if (r >= 300)      self.setParam (b, "stereo", (float) (r - 300));
-        else if (r >= 200) self.setParam (b, "slope", (float) (r - 200));
+        else if (r >= 200) self.setParam (b, "slope", (float) eq::slopeFromIndex (r - 200).db);
         else if (r >= 100) self.setParam (b, "type", (float) (r - 100));
         else if (r == 1)   self.setParam (b, "on", self.proc.bp[(size_t) b].on->load() > 0.5f ? 0.0f : 1.0f);
         else if (r == 2)   self.deleteBand (b);
@@ -822,11 +822,11 @@ void EQDisplay::mouseDown (const MouseEvent& e)
         const int pk = hitPeak (e.position);
         if (pk >= 0) { grabPeak (pk, e); hoveredPeak = -1; return; }   // Spectrum Grab
 
-        if (const int side = hitHandle (e.position))
+        if (const int dir = hitHandle (e.position))
         {
-            draggedHandle = side;
+            draggedHandle = dir;
             handleBand = primary;
-            handleGrabOffset = e.position.x - handlePos (primary, side).x;
+            handleGrabOffset = e.position.x - handlePos (primary, dir).x;
             if (auto* p = proc.apvts.getParameter (PrismEQProcessor::pid (handleBand, "q"))) p->beginChangeGesture();
             return;
         }
@@ -1066,9 +1066,22 @@ void EQDisplay::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
         return;
     }
     const float factor = std::pow (2.0f, delta * 1.5f);
+    const bool slopeMode = e.mods.isShiftDown();
 
     auto changeQ = [&] (int b)
     {
+        if (slopeMode)   // slope: one wheel notch = a third of an old step
+        {
+            const int type = (int) proc.bp[(size_t) b].type->load();
+            if (! eq::hasSlope (type)) return;
+            const double from = eq::slopeToNorm (eq::isCut (type) ? (double) proc.bp[(size_t) b].slope->load() : eq::effectiveSlope (type, eq::Slope (proc.bp[(size_t) b].slope->load())));
+            const double lo = eq::isBandShaped (type) ? 0.125 : 0.0, hi = eq::isCut (type) ? 1.0 : 0.875;
+            double to = from + delta * 0.17;
+            if (from >= 0.875 && delta > 0.0f) to = 1.0;          // 96 -> Brickwall and back in one notch
+            if (from >= 1.0 && delta < 0.0f)   to = 0.875;
+            setParam (b, "slope", (float) eq::slopeFromNorm (jlimit (lo, hi, to)));
+            return;
+        }
         setParam (b, "q", jlimit (0.025f, 40.0f, proc.bp[(size_t) b].q->load() * factor));
     };
 
@@ -1181,7 +1194,8 @@ void EQDisplay::computeCurves()
 
         const int type = (int) p.type->load();
         const double g = (double) p.gain->load() * sc + (double) proc.dynGainDb[(size_t) b].load();
-        const auto cas = eq::design (type, p.freq->load(), g, p.q->load(), (int) p.slope->load(), sr);
+        const auto cas = eq::design (type, p.freq->load(), g, p.q->load(), eq::Slope (p.slope->load()), sr);
+        const eq::AnalogCurve analogCurve (type, p.freq->load(), g, p.q->load(), eq::Slope (p.slope->load()));
         const bool on = p.on->load() > 0.5f;
         // the curve shows what the running engine does: digital IIR in zero-latency mode,
         // the analog prototype in Natural / Linear (FIR) modes
@@ -1192,7 +1206,7 @@ void EQDisplay::computeCurves()
         {
             const double f = colFreq[(size_t) c];
             if (f >= sr * 0.5) v[(size_t) c] = v[(size_t) jmax (0, c - 1)];
-            else v[(size_t) c] = (float) (analog ? eq::analogMagnitudeDb (type, p.freq->load(), g, p.q->load(), (int) p.slope->load(), f)
+            else v[(size_t) c] = (float) (analog ? analogCurve.db (f)
                                                  : eq::magnitudeDb (cas, f, sr));
             if (on) total[(size_t) c] += v[(size_t) c];
         }
@@ -1292,6 +1306,8 @@ void EQDisplay::drawReadout (Graphics& g, int b)
     String s = fmtFreq (f) + " (" + String (display::noteName (f)) + ")";
     if (eq::hasGain (type)) s << "   " << fmtDb (p.gain->load());
     s << "   Q " << String (p.q->load(), 2);
+    if (eq::hasSlope (type) && (eq::isCut (type) || std::abs (p.slope->load() - 12.0f) > 0.05f))
+        s << "   " << (eq::isCut (type) && p.slope->load() > 108.0f ? String ("Brickwall") : String (eq::effectiveSlope (type, eq::Slope (p.slope->load())), 0) + " dB/oct");
     const float dyn = proc.dynGainDb[(size_t) b].load();
     if (std::abs (dyn) > 0.05f) s << "   dyn " << fmtDb (dyn);
     if (p.on->load() < 0.5f) s << u8 ("   (désactivée)");
@@ -1339,7 +1355,7 @@ void EQDisplay::drawHint (Graphics& g)
     auto a = plotArea();
     String s;
     if (draggingNodes)              s = u8 ("Maj : réglage fin");
-    else if (hovered >= 0)          s = u8 ("Glisser : déplacer  •  Molette : largeur  •  Double-clic : on/off  •  Alt+clic : supprimer  •  Clic droit : options");
+    else if (hovered >= 0)          s = u8 ("Glisser : déplacer  •  Molette : largeur  •  Maj+molette : pente  •  Double-clic : on/off  •  Alt+clic : supprimer  •  Clic droit : options");
     else if (hoveredHandle != 0 || draggedHandle != 0) s = u8 ("Glisser : élargir ou resserrer la bande");
     else if (hoveredCurve)          s = u8 ("Tirez la courbe vers le haut ou le bas : une bande se crée ici");
     else                            s = u8 ("Tirez la courbe pour créer une bande  •  Glisser dans le vide : sélection  •  Ctrl+molette : zoom  •  Clic droit : affichage");
@@ -1510,7 +1526,7 @@ void EQDisplay::paint (Graphics& g)
         if (focus && on && bpar.dynOn->load() > 0.5f && bpar.scAuto->load() < 0.5f)
         {
             const double sr = proc.currentSampleRate.load();
-            const auto det = eq::design (eq::BandPass, bpar.scFreq->load(), 0.0, bpar.scQ->load(), 0, sr);
+            const auto det = eq::design (eq::BandPass, bpar.scFreq->load(), 0.0, bpar.scQ->load(), eq::kSlope12, sr);
             Path dp;
             for (int c = 0; c < cols; ++c)
             {
@@ -1532,17 +1548,18 @@ void EQDisplay::paint (Graphics& g)
             const double sr = proc.currentSampleRate.load();
             const float sc = proc.gainScale->load() * 0.01f;
             const auto ext = eq::design ((int) bpar.type->load(), bpar.freq->load(), (bpar.gain->load() + bpar.dyn->load()) * sc,
-                                         bpar.q->load(), (int) bpar.slope->load(), sr);
+                                         bpar.q->load(), eq::Slope (bpar.slope->load()), sr);
             const auto stat = eq::design ((int) bpar.type->load(), bpar.freq->load(), bpar.gain->load() * sc,
-                                          bpar.q->load(), (int) bpar.slope->load(), sr);
+                                          bpar.q->load(), eq::Slope (bpar.slope->load()), sr);
             const bool analog = proc.getActivePhaseMode() != 0;
-            auto mag = [&] (const eq::Cascade& cas, double gainDb, double f)
+            auto mag = [&] (const eq::Cascade& cas, const eq::AnalogCurve& curve, double f)
             {
                 f = jmin (f, sr * 0.49);
-                return (float) (analog ? eq::analogMagnitudeDb ((int) bpar.type->load(), bpar.freq->load(), gainDb, bpar.q->load(), (int) bpar.slope->load(), f)
+                return (float) (analog ? curve.db (f)
                                        : eq::magnitudeDb (cas, f, sr));
             };
-            const double gExt = (bpar.gain->load() + bpar.dyn->load()) * sc, gStat = bpar.gain->load() * sc;
+            auto analogOf = [&] (double gainDb) { return eq::AnalogCurve ((int) bpar.type->load(), bpar.freq->load(), gainDb, bpar.q->load(), eq::Slope (bpar.slope->load())); };
+            const auto gExt = analogOf ((bpar.gain->load() + bpar.dyn->load()) * sc), gStat = analogOf (bpar.gain->load() * sc);
             Path extP, zone;
             for (int c = 0; c < cols; ++c)
             {
@@ -1622,10 +1639,10 @@ void EQDisplay::paint (Graphics& g)
         }
         if (b == primary && hasWidthHandles (b) && ! sketchMode)
         {
-            for (int side : { -1, 1 })
+            for (int dir : { -1, 1 })
             {
-                const auto h = handlePos (b, side);
-                const bool hot = hoveredHandle == side || draggedHandle == side;
+                const auto h = handlePos (b, dir);
+                const bool hot = hoveredHandle == dir || draggedHandle == dir;
                 Rectangle<float> grip (h.x - (hot ? 3.5f : 2.5f), h.y - (hot ? 10.0f : 8.0f), hot ? 7.0f : 5.0f, hot ? 20.0f : 16.0f);
                 g.setColour (kInk);
                 g.fillRoundedRectangle (grip.expanded (2.0f), 5.0f);

@@ -27,7 +27,8 @@ public:
     //  6 = per-band detector filter (scauto, scfreq, scq); Flat Tilt type, Brickwall slope
     //  7 = spectral dynamics ("Spectral" detection choice, "specint" intensity)
     //  8 = "character" parameter (Clean / Gentle / Warm coloration)
-    static constexpr int kStateVersion = 8;
+    //  9 = "slope" is continuous (dB/oct) instead of a step index, and acts on all shapes
+    static constexpr int kStateVersion = 9;
 
     PrismEQProcessor();
     ~PrismEQProcessor() override;
@@ -151,6 +152,8 @@ private:
     std::array<eq::SpectralDynamics::Band, eq::SpectralDynamics::maxBands> specBands {};
     bool switching = false;                                     // audio thread
     int holdSilence = 0;                                        // audio thread: samples to stay muted after a switch
+    int awaitKernel = 0;                                        // audio thread: samples left to wait for the new FIR kernel
+    std::atomic<int> pubIrSize { 0 }, pubCrossIrSize { 0 };     // length of the kernels to wait for (0 = none)
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> modeFade;
 
 private:

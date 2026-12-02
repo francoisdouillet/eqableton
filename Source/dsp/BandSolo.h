@@ -90,9 +90,9 @@ private:
     {
         switch (cur.type)
         {
-            case LowShelf: case LowCut:   cas = design (HighCut, cur.freq, 0.0, 0.7071, 3, sr); break;
-            case HighShelf: case HighCut: cas = design (LowCut,  cur.freq, 0.0, 0.7071, 3, sr); break;
-            default:                      cas = design (BandPass, cur.freq, 0.0, std::max (0.3, cur.q), 0, sr); break;
+            case LowShelf: case LowCut:   cas = design (HighCut, cur.freq, 0.0, 0.7071, slopeFromIndex (3), sr); break;
+            case HighShelf: case HighCut: cas = design (LowCut,  cur.freq, 0.0, 0.7071, slopeFromIndex (3), sr); break;
+            default:                      cas = design (BandPass, cur.freq, 0.0, std::max (0.3, cur.q), slopeFromIndex (0), sr); break;
         }
     }
 

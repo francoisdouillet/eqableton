@@ -9,7 +9,7 @@ namespace
 constexpr int N = SketchGrid::size;
 constexpr double kTolerance = 1.0;   // dB: stop adding bands once the fit is this close
 
-double bandDb (const SketchBand& b, double f) { return analogMagnitudeDb (b.type, b.freq, b.gainDb, b.q, 1, f); }
+double bandDb (const SketchBand& b, double f) { return analogMagnitudeDb (b.type, b.freq, b.gainDb, b.q, kSlope12, f); }
 
 std::vector<double> response (const std::vector<SketchBand>& bands)
 {

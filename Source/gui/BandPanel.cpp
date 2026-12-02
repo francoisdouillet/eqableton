@@ -96,9 +96,14 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     };
     addAndMakeVisible (soloBtn);
 
-    shapes.onTypeChanged = [this] { setSelectionCount (selCount); };
+    shapes.onTypeChanged = [this] { setSelectionCount (selCount); slope.updateText(); };
     addAndMakeVisible (shapes);
-    slopeBox.addItemList (PrismEQProcessor::slopeNames(), 1);
+    slope.setSliderStyle (Slider::LinearBar);
+    slope.setRepaintsOnMouseActivity (true);
+    slope.setDoubleClickReturnValue (true, 12.0);
+    slope.setTooltip (u8 ("Pente : raideur du filtre, de 6 à 96 dB par octave. Sur une Cloche ou un Shelf, une pente "
+                          "raide donne des bords plus nets. Tout à droite : Brickwall (coupe-bas et coupe-haut)."));
+    addAndMakeVisible (slope);
     stereoBox.addItemList (PrismEQProcessor::stereoNames(), 1);
     detBox.addItemList (params::detectNames(), 1);
     srcBox.addItemList (params::sourceNames(), 1);
@@ -107,7 +112,7 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
                            "intactes (ajoute ~43 ms de latence, compensée par Ableton)."));
     srcBox.setTooltip (u8 ("Piste : la bande réagit au son de cette piste. Sidechain : elle réagit à une autre piste "
                            "(dans Ableton, choisissez-la dans la section Sidechain du plugin)."));
-    for (auto* c : { &slopeBox, &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
+    for (auto* c : { &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
 
     scFilterBtn.setButtonText (u8 ("Filtre détecteur…"));
     scFilterBtn.setTooltip (u8 ("Choisir la zone de fréquences que le détecteur écoute (Auto = la zone de la bande)"));
@@ -158,6 +163,7 @@ void BandPanel::updateAccent()
     accent = c;
     for (auto* k : { &freq, &gain, &q, &dyn, &thr, &atk, &rel })
         k->setColour (Slider::rotarySliderFillColourId, c);
+    slope.setColour (Slider::trackColourId, c);
     for (auto* b : { &onBtn, &dynOnBtn }) b->setColour (ToggleButton::tickColourId, c);
     title.setColour (Label::textColourId, c);
     shapes.setAccent (c);
@@ -172,7 +178,7 @@ void BandPanel::setBand (int b)
     shapes.attach (b >= 0 ? proc.apvts.getParameter (PrismEQProcessor::pid (b, "type")) : nullptr);
 
     const bool has = b >= 0;
-    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &dynOnBtn, &scFilterBtn, &slopeBox, &stereoBox,
+    for (Component* c : std::initializer_list<Component*> { &onBtn, &soloBtn, &delBtn, &dynOnBtn, &scFilterBtn, &slope, &stereoBox,
                                                             &detBox, &srcBox, &freq, &gain, &q, &dyn, &thr, &atk, &rel })
         c->setEnabled (has);
 
@@ -191,7 +197,16 @@ void BandPanel::setBand (int b)
     auto id = [b] (const char* n) { return PrismEQProcessor::pid (b, n); };
     onAtt     = std::make_unique<BA> (s, id ("on"), onBtn);
     dynOnAtt  = std::make_unique<BA> (s, id ("dynon"), dynOnBtn);
-    slopeAtt  = std::make_unique<CA> (s, id ("slope"), slopeBox);
+    slopeAtt  = std::make_unique<SA> (s, id ("slope"), slope);
+    slope.textFromValueFunction = [this] (double v)      // what the current shape really uses
+    {
+        const int t = band >= 0 ? (int) proc.bp[(size_t) band].type->load() : 0;
+        if (! eq::hasSlope (t)) return String (u8 ("Pente : –"));
+        if (eq::isCut (t) && v > 108.0) return String ("Brickwall");
+        const double d = eq::effectiveSlope (t, eq::Slope (v));
+        return String (d, std::abs (d - std::round (d)) < 0.05 ? 0 : 1) + " dB/oct";
+    };
+    slope.updateText();
     stereoAtt = std::make_unique<CA> (s, id ("stereo"), stereoBox);
     detAtt    = std::make_unique<CA> (s, id ("det"), detBox);
     srcAtt    = std::make_unique<CA> (s, id ("src"), srcBox);
@@ -222,7 +237,7 @@ void BandPanel::refreshEnablement()
     dynOnBtn.setEnabled (g);
     for (Component* c : std::initializer_list<Component*> { &dyn, &thr, &atk, &rel, &detBox, &srcBox, &scFilterBtn })
         c->setEnabled (dynamic);
-    slopeBox.setEnabled (eq::isCut (t));
+    slope.setEnabled (eq::hasSlope (t));
     soloBtn.setEnabled (eq::BandSolo::soloable (t));
     soloBtn.setToggleState (proc.soloBand.load() == band, dontSendNotification);
 
@@ -293,9 +308,9 @@ void BandPanel::resized()
     shapes.setBounds (left.removeFromTop (55));
     left.removeFromTop (6);
     row = left.removeFromTop (24);
-    slopeBox.setBounds (row.removeFromLeft (row.getWidth() / 2 - 2));
+    slope.setBounds (row.removeFromLeft (row.getWidth() / 2 - 2));
     stereoBox.setBounds (row.withTrimmedLeft (4));
-    for (Component* c : std::initializer_list<Component*> { &title, &onBtn, &soloBtn, &delBtn, &shapes, &slopeBox, &stereoBox })
+    for (Component* c : std::initializer_list<Component*> { &title, &onBtn, &soloBtn, &delBtn, &shapes, &slope, &stereoBox })
         c->setVisible (band >= 0);
 
     r.removeFromLeft (10);

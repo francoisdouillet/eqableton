@@ -46,7 +46,7 @@ void EQBand::prepare (double sampleRate)
     old = Slot();
     fade = 1.0;
     designedDyn = 0;
-    type = slope = -1;
+    type = layout = -1;
 }
 
 void EQBand::process (const BandSettings& s, float* l, float* r, int len, double a, const float* scL, const float* scR)
@@ -54,7 +54,7 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
     // ---- structural changes -> crossfade (only one at a time) ----
     if (! fading())
     {
-        const bool structural = ! cur.bypass && (s.type != type || s.slope != slope || s.mode != cur.mode);
+        const bool structural = ! cur.bypass && (s.type != type || slopeLayout (type, s.slope) != layout || s.mode != cur.mode);
 
         if (s.active && (cur.bypass || structural))
         {
@@ -64,11 +64,11 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
             cur.clear();
             cur.bypass = false;
             cur.mode = s.mode;
-            type = s.type; slope = s.slope;
+            type = s.type; slope = s.slope.db; layout = slopeLayout (type, s.slope);
             freq = s.freq; gain = s.gainDb; q = s.q;
             detector.reset();
             designedDyn = 0;
-            cur.cas = design (type, freq, gain, q, slope, sr);
+            cur.cas = design (type, freq, gain, q, Slope (slope), sr);
             startFade();
         }
         else if (! s.active && ! cur.bypass)
@@ -94,6 +94,9 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
         if (std::abs (s.gainDb - gain) > 1e-4)          { gain += (s.gainDb - gain) * a;       redesign = true; }
         if (std::abs (std::log (s.q / q)) > 1e-5)       { q *= std::pow (s.q / q, a);           redesign = true; }
 
+        // same layout only: anything else goes through the crossfade above (or waits for the current one)
+        if (std::abs (s.slope.db - slope) > 1e-4 && s.type == type && slopeLayout (type, s.slope) == layout) { slope += (s.slope.db - slope) * a; redesign = true; }
+
         // ---- dynamic gain ----
         double dyn = 0.0;
         if (s.dynOn && hasGain (type) && std::abs (s.dynRangeDb) > 0.05)
@@ -101,8 +104,8 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
             detector.setTimes (s.attackMs, s.releaseMs);
             detector.setRms (s.rms);
             // detector ("side-chain") filter: follows the band, or manual frequency / width
-            detector.setFilter (s.scAuto ? design (BandPass, freq, 0.0, type == Bell ? q : 0.7, 0, sr).s[0]
-                                         : design (BandPass, s.scFreq, 0.0, s.scQ, 0, sr).s[0]);
+            detector.setFilter (s.scAuto ? design (BandPass, freq, 0.0, type == Bell ? q : 0.7, kSlope12, sr).s[0]
+                                         : design (BandPass, s.scFreq, 0.0, s.scQ, kSlope12, sr).s[0]);
             if (s.external)
             {
                 // external trigger: same routing logic applied to the sidechain signal
@@ -131,7 +134,7 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
         if (std::abs (dyn - designedDyn) > 1e-3) redesign = true;
         if (redesign)
         {
-            cur.cas = design (type, freq, gain + dyn, q, slope, sr);
+            cur.cas = design (type, freq, gain + dyn, q, Slope (slope), sr);
             designedDyn = dyn;
         }
     }

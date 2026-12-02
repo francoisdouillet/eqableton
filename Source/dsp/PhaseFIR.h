@@ -20,7 +20,9 @@ namespace eq
 {
 struct FirBand
 {
-    int type = Bell, slope = 1, mode = StereoBoth;
+    int type = Bell;
+    Slope slope = kSlope12;
+    int mode = StereoBoth;
     double freq = 1000, gainDb = 0, q = 1;
 };
 

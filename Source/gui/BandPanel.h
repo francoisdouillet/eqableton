@@ -31,11 +31,12 @@ private:
     ShapeSelector shapes;
     void updateAccent();                // the controls take the colour of the band's frequency
     juce::Colour accent { theme::kAccent };
-    juce::ComboBox slopeBox, stereoBox, detBox, srcBox;
+    juce::ComboBox stereoBox, detBox, srcBox;
+    juce::Slider slope;                 // a bar with its value: 6 to 96 dB/oct, then Brickwall
     juce::Slider freq, gain, q, dyn, thr, atk, rel;
     juce::Label lFreq, lGain, lQ, lDyn, lThr, lAtk, lRel;
 
     std::unique_ptr<BA> onAtt, dynOnAtt;
-    std::unique_ptr<CA> slopeAtt, stereoAtt, detAtt, srcAtt;
-    std::unique_ptr<SA> freqAtt, gainAtt, qAtt, dynAtt, thrAtt, atkAtt, relAtt;
+    std::unique_ptr<CA> stereoAtt, detAtt, srcAtt;
+    std::unique_ptr<SA> slopeAtt, freqAtt, gainAtt, qAtt, dynAtt, thrAtt, atkAtt, relAtt;
 };

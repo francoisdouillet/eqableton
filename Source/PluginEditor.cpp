@@ -156,7 +156,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
             {
                 const double f = eq::SketchGrid::freqAt (i), a = std::log2 (f / 300.0), b = std::log2 (f / 3000.0);
                 t[(size_t) i] = 5.0 * std::exp (-a * a / 0.18) - 4.0 * std::exp (-b * b / 0.12)
-                              + eq::analogMagnitudeDb (eq::HighShelf, 9000, 3, 0.71, 1, f) + 0.6 * std::sin (i * 1.7);   // shaky hand
+                              + eq::analogMagnitudeDb (eq::HighShelf, 9000, 3, 0.71, eq::kSlope12, f) + 0.6 * std::sin (i * 1.7);   // shaky hand
             }
             display.applySketch (t);
             display.showSketchOverlay (t);
@@ -168,7 +168,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p)
             for (int i = 0; i < eq::SketchGrid::size; ++i)
             {
                 const double f = eq::SketchGrid::freqAt (i);
-                c[(size_t) i] = eq::analogMagnitudeDb (eq::LowShelf, 120, 2.5, 0.71, 1, f) + eq::analogMagnitudeDb (eq::Bell, 2500, -3, 1.2, 1, f);
+                c[(size_t) i] = eq::analogMagnitudeDb (eq::LowShelf, 120, 2.5, 0.71, eq::kSlope12, f) + eq::analogMagnitudeDb (eq::Bell, 2500, -3, 1.2, eq::kSlope12, f);
             }
             display.setMatchOpen (true);
             display.setMatchProposal (eq::fitSketch (c, 6));

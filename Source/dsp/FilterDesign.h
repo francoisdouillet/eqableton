@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include "FilterSlope.h"
 
 // Pure filter-design functions shared by the audio thread and the GUI.
 namespace eq
@@ -15,12 +16,59 @@ enum StereoMode { StereoBoth = 0, LeftOnly, RightOnly, MidOnly, SideOnly };
 inline bool hasGain (int t) { return t == Bell || t == LowShelf || t == HighShelf || t == TiltShelf || t == FlatTilt; }
 inline bool isCut (int t)   { return t == LowCut || t == HighCut; }
 
-constexpr int maxSections = 8;
-constexpr int numSlopes = 9;
-// Index 8 = "Brickwall": a near-vertical cut in the FIR (Natural / Linear) modes; the
-// zero-latency IIR engine cannot build a clean brickwall and uses its steepest slope (96).
-constexpr int kBrickwall = 8;
-constexpr int slopeDb[numSlopes] = { 6, 12, 18, 24, 36, 48, 72, 96, 96 };
+// Slope of each type. Cuts and shelves: 6 to 96 dB/oct. Bell, Notch, Band pass: 12 to 96 (each side
+// of the band). All pass and Flat Tilt have none. "Brickwall" (cuts only): a near-vertical cut in the
+// FIR (Natural / Linear) modes; the zero-latency IIR engine cannot build a clean brickwall and uses
+// its steepest slope (96).
+inline bool hasSlope (int t)       { return t != AllPass && t != FlatTilt; }
+inline bool isBandShaped (int t)   { return t == Bell || t == Notch || t == BandPass; }
+inline double effectiveSlope (int t, Slope s) { return std::clamp (s.db, isBandShaped (t) ? 12.0 : 6.0, 96.0); }
+
+// Whole orders use the classic closed-form designs; layout = what cannot be changed without a
+// crossfade (number and role of the sections): even = closed form, odd = between two whole orders.
+inline double slopeOrder (int t, Slope s) { return effectiveSlope (t, s) / (isBandShaped (t) ? 12.0 : 6.0); }
+inline int slopeLayout (int t, Slope s)
+{
+    if (! hasSlope (t)) return 0;
+    const double nu = slopeOrder (t, s);
+    const int r = (int) std::lround (nu);
+    return std::abs (nu - r) < 1e-3 ? 2 * r : 2 * (int) std::floor (nu) + 1;
+}
+
+// True when the band needs the general prototype below instead of its classic design
+inline bool usesPrototype (int t, Slope s)
+{
+    if (! hasSlope (t)) return false;
+    const int layout = slopeLayout (t, s);
+    if (isCut (t)) return layout % 2 == 1;
+    return layout != (isBandShaped (t) ? 2 : 4);      // the classic second-order shapes are 12 dB/oct
+}
+
+// Analog prototype (band frequency = 1 rad/s) of any type with a slope
+inline slope_detail::Sections analogPrototype (int type, double gainDb, double Q, Slope slope)
+{
+    using namespace slope_detail;
+    const double nu = slopeOrder (type, slope), G = std::pow (10.0, gainDb / 20.0), resonance = Q / 0.7071067811865476;
+    const int M = (int) std::ceil (nu - 1e-9);
+    switch (type)
+    {
+        case LowCut:    return highPass (nu, resonance, M <= 4 ? 6 : M <= 8 ? 4 : 2);
+        case HighCut:   return reversed (highPass (nu, resonance, M <= 4 ? 6 : M <= 8 ? 4 : 2));
+        case LowShelf:  return lowShelf (nu, G, resonance);
+        case HighShelf: return reversed (lowShelf (nu, G, resonance));
+        case TiltShelf:
+        {
+            auto p = reversed (lowShelf (nu, G, resonance));
+            const double k = 1.0 / std::sqrt (G);
+            p.s[0].b2 *= k; p.s[0].b1 *= k; p.s[0].b0 *= k;
+            return p;
+        }
+        case Bell:      return aroundCentre (lowShelf (nu, G, 1.0), Q);
+        case Notch:     return aroundCentre (highPass (nu, 1.0, M <= 4 ? 4 : 2), Q);
+        case BandPass:  return aroundCentre (reversed (highPass (nu, 1.0, M <= 4 ? 4 : 2)), Q);
+        default:        return {};
+    }
+}
 
 // Flat Tilt: a straight line in dB over log-frequency across the audible range, made of
 // one first-order shelf per octave (midpoints 28 Hz ... 14.5 kHz). gainDb = total change
@@ -44,7 +92,7 @@ struct Cascade
     }
 };
 
-inline Cascade design (int type, double freq, double gainDb, double Q, int slopeIdx, double sr)
+inline Cascade design (int type, double freq, double gainDb, double Q, Slope slope, double sr)
 {
     constexpr double pi = 3.14159265358979323846;
     Cascade c;
@@ -53,6 +101,23 @@ inline Cascade design (int type, double freq, double gainDb, double Q, int slope
     const double w0 = 2.0 * pi * freq / sr;
     const double cw = std::cos (w0), sw = std::sin (w0);
     const double alpha = sw / (2.0 * Q);
+
+    if (usesPrototype (type, slope))
+    {
+        // bilinear transform, exact at the band frequency
+        const double k = 1.0 / std::tan (w0 * 0.5), k2 = k * k;
+        const auto p = analogPrototype (type, gainDb, Q, slope);
+        for (int i = 0; i < p.n; ++i)
+        {
+            const auto& x = p.s[(size_t) i];
+            if (x.a2 == 0.0 && x.b2 == 0.0)
+                c.add (x.b1 * k + x.b0, x.b0 - x.b1 * k, 0, x.a1 * k + x.a0, x.a0 - x.a1 * k, 0);
+            else
+                c.add (x.b2 * k2 + x.b1 * k + x.b0, 2 * (x.b0 - x.b2 * k2), x.b2 * k2 - x.b1 * k + x.b0,
+                       x.a2 * k2 + x.a1 * k + x.a0, 2 * (x.a0 - x.a2 * k2), x.a2 * k2 - x.a1 * k + x.a0);
+        }
+        return c;
+    }
 
     auto highShelf = [&] (double g)
     {
@@ -127,7 +192,7 @@ inline Cascade design (int type, double freq, double gainDb, double Q, int slope
         case HighCut:
         {
             const bool hp = type == LowCut;
-            const int order = slopeDb[std::clamp (slopeIdx, 0, numSlopes - 1)] / 6;
+            const int order = (int) std::lround (slopeOrder (type, slope));
             const double resonance = Q / 0.7071067811865476;
 
             if (order % 2 == 1)
@@ -173,13 +238,24 @@ inline double butterworthSectionQ (int order, int k, double resonance)
 // Response of the ANALOG prototype of a band at frequency f (s = j f / f0), the filter the
 // digital design imitates. Used by the Natural / Linear phase modes, which reproduce it
 // with FIR filters (no "cramping" of the curve near Nyquist).
-inline std::complex<double> analogResponse (int type, double f0, double gainDb, double Q, int slopeIdx, double f)
+inline std::complex<double> analogResponse (int type, double f0, double gainDb, double Q, Slope slope, double f)
 {
     using C = std::complex<double>;
     Q = std::clamp (Q, 0.01, 100.0);
     const C s (0.0, f / std::max (1e-6, f0));
     const double A = std::pow (10.0, gainDb / 40.0), sq = std::sqrt (A);
     const C one (1.0, 0.0);
+    if (usesPrototype (type, slope) && ! (isCut (type) && slope.brickwall()))
+    {
+        const auto p = analogPrototype (type, gainDb, Q, slope);
+        C h = one;
+        for (int i = 0; i < p.n; ++i)
+        {
+            const auto& x = p.s[(size_t) i];
+            h *= ((x.b2 * s + x.b1) * s + x.b0) / ((x.a2 * s + x.a1) * s + x.a0);
+        }
+        return h;
+    }
     switch (type)
     {
         case Bell:      return (s * s + s * (A / Q) + one) / (s * s + s / (A * Q) + one);
@@ -209,14 +285,14 @@ inline std::complex<double> analogResponse (int type, double f0, double gainDb, 
         case HighCut:
         {
             const bool hp = type == LowCut;
-            if (slopeIdx == kBrickwall)
+            if (slope.brickwall())
             {
                 // near-vertical cut: power-complementary transition over +/- 1/24 octave, -120 dB floor
                 const double w = 1.0 / 24.0, r = std::log2 (std::max (f, 1e-6) / f0) * (hp ? 1.0 : -1.0);
                 const double m = r <= -w ? 0.0 : r >= w ? 1.0 : std::sin (3.14159265358979323846 * 0.25 * (1.0 + r / w));
                 return C (std::max (m, 1e-6), 0.0);
             }
-            const int order = slopeDb[std::clamp (slopeIdx, 0, numSlopes - 1)] / 6;
+            const int order = (int) std::lround (slopeOrder (type, slope));
             const double resonance = Q / 0.7071067811865476;
             C h = one;
             if (order % 2 == 1) h *= hp ? s / (s + one) : one / (s + one);
@@ -231,10 +307,43 @@ inline std::complex<double> analogResponse (int type, double f0, double gainDb, 
     }
 }
 
-inline double analogMagnitudeDb (int type, double f0, double gainDb, double Q, int slopeIdx, double f)
+inline double analogMagnitudeDb (int type, double f0, double gainDb, double Q, Slope slope, double f)
 {
-    return 20.0 * std::log10 (std::max (std::abs (analogResponse (type, f0, gainDb, Q, slopeIdx, f)), 1e-12));
+    return 20.0 * std::log10 (std::max (std::abs (analogResponse (type, f0, gainDb, Q, slope, f)), 1e-12));
 }
+
+// Magnitude of one band at many frequencies: the prototype is only built once.
+class AnalogCurve
+{
+public:
+    AnalogCurve (int t, double freq, double g, double q, Slope s)
+        : type (t), f0 (freq), gainDb (g), Q (std::clamp (q, 0.01, 100.0)), slope (s),
+          general (usesPrototype (t, s) && ! (isCut (t) && s.brickwall()))
+    {
+        if (general) proto = analogPrototype (type, gainDb, Q, slope);
+    }
+    double magnitude (double f) const
+    {
+        if (! general) return std::abs (analogResponse (type, f0, gainDb, Q, slope, f));
+        const double w = f / std::max (1e-6, f0), w2 = w * w;
+        double m = 1.0;
+        for (int i = 0; i < proto.n; ++i)
+        {
+            const auto& x = proto.s[(size_t) i];
+            const double nr = x.b0 - x.b2 * w2, ni = x.b1 * w, dr = x.a0 - x.a2 * w2, di = x.a1 * w;
+            m *= (nr * nr + ni * ni) / (dr * dr + di * di);
+        }
+        return std::sqrt (m);
+    }
+    double db (double f) const { return 20.0 * std::log10 (std::max (magnitude (f), 1e-12)); }
+
+private:
+    int type;
+    double f0, gainDb, Q;
+    Slope slope;
+    bool general;
+    slope_detail::Sections proto;
+};
 
 inline double magnitudeDb (const Cascade& c, double freq, double sr)
 {

@@ -1,4 +1,5 @@
 #include "Parameters.h"
+#include "dsp/FilterDesign.h"
 
 using namespace juce;
 
@@ -12,6 +13,16 @@ NormalisableRange<float> logRange (float lo, float hi)
              [] (float s, float e, float n) { return s * std::pow (e / s, n); },
              [] (float s, float e, float v) { return std::log (v / s) / std::log (e / s); },
              [] (float s, float e, float v) { return jlimit (s, e, v); } };
+}
+
+// Up to state version 8 the slope was a choice of 9 steps; it keeps its identifier and each step its
+// place in the host's range (see slopeFromNorm).
+NormalisableRange<float> slopeRange()
+{
+    return { 6.0f, (float) eq::kBrickwallDb,
+             [] (float, float, float n) { return (float) eq::slopeFromNorm (n); },
+             [] (float, float, float v) { return (float) eq::slopeToNorm (v); },
+             [] (float, float, float v) { return v > 108.0f ? (float) eq::kBrickwallDb : jlimit (6.0f, 96.0f, std::round (v * 10.0f) / 10.0f); } };
 }
 
 String freqText (float v, int)
@@ -29,6 +40,14 @@ float numberFromText (const String& text) { return text.trim().replaceCharacter 
 
 String dbText (float v, int)  { return (v > 0.0f ? "+" : "") + String (v, 1) + " dB"; }
 String qText (float v, int)   { return String (v, v < 10.0f ? 2 : 1); }
+String slopeText (float v, int)
+{
+    return v > 108.0f ? String ("Brickwall") : String (v, std::abs (v - std::round (v)) < 0.05f ? 0 : 1) + " dB/oct";
+}
+float slopeTextToValue (const String& text)
+{
+    return text.trim().startsWithIgnoreCase ("br") ? (float) eq::kBrickwallDb : text.trim().replaceCharacter (',', '.').getFloatValue();
+}
 String pctText (float v, int) { return String (roundToInt (v)) + " %"; }
 String msText (float v, int)  { return v < 10.0f ? String (v, 1) + " ms" : v < 1000.0f ? String (roundToInt (v)) + " ms" : String (v / 1000.0f, 2) + " s"; }
 // Accepts "20", "20 ms", "1.5 s"
@@ -130,7 +149,8 @@ AudioProcessorValueTreeState::ParameterLayout createLayout()
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));
         g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "q"), 1 }, n + "Q", logRange (0.025f, 40.0f), 1.0f,
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (qText).withValueFromStringFunction (numberFromText)));
-        g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "slope"), 1 }, n + "Pente", slopeNames(), 1));
+        g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "slope"), 1 }, n + "Pente", slopeRange(), 12.0f,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (slopeText).withValueFromStringFunction (slopeTextToValue)));
         g->addChild (std::make_unique<AudioParameterChoice> (ParameterID { bandId (b, "stereo"), 1 }, n + "Stereo", stereoNames(), 0));
         g->addChild (std::make_unique<AudioParameterFloat> (ParameterID { bandId (b, "dyn"), 1 }, n + "Plage dynamique", NormalisableRange<float> (-30.0f, 30.0f, 0.01f), 0.0f,
                                                             AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withValueFromStringFunction (numberFromText)));

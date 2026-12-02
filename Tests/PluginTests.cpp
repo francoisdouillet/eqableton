@@ -293,7 +293,7 @@ void testCurveMatchesEngine()
         Rig r (sr, 512);
         r.band (0, c.type, c.f, c.g, c.q, c.slope);
         r.settle();
-        const auto cas = eq::design (c.type, c.f, c.g, c.q, c.slope, sr);
+        const auto cas = eq::design (c.type, c.f, c.g, c.q, eq::slopeFromIndex (c.slope), sr);
         double worst = 0; String where;
         for (double f : { 60.0, 300.0, 700.0, 1200.0, 3000.0, 9000.0 })
         {
@@ -333,7 +333,7 @@ void testCurveMatchesEngine()
     Rig s (sr, 512);
     s.band (0, eq::Bell, 200, 4, 1); s.band (1, eq::Bell, 2000, -6, 1); s.band (2, eq::HighShelf, 8000, 3, 0.707f);
     s.settle();
-    const auto c0 = eq::design (eq::Bell, 200, 4, 1, 1, sr), c1 = eq::design (eq::Bell, 2000, -6, 1, 1, sr), c2 = eq::design (eq::HighShelf, 8000, 3, 0.707, 1, sr);
+    const auto c0 = eq::design (eq::Bell, 200, 4, 1, eq::slopeFromIndex (1), sr), c1 = eq::design (eq::Bell, 2000, -6, 1, eq::slopeFromIndex (1), sr), c2 = eq::design (eq::HighShelf, 8000, 3, 0.707, eq::slopeFromIndex (1), sr);
     double worst = 0;
     for (double f : { 100.0, 200.0, 700.0, 2000.0, 10000.0 })
         worst = jmax (worst, std::abs (s.sineGain (f)[0] - model ({ c0, c1, c2 }, f, sr)));
@@ -456,7 +456,7 @@ void testState()
         MemoryBlock inner;
         if (comp != nullptr) inner.fromBase64Encoding (comp->getAllSubText());
         auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
-        check ("L'etat sauvegarde porte un numero de version (8)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 8,
+        check ("L'etat sauvegarde porte un numero de version (9)", xml != nullptr && xml->getIntAttribute ("stateVersion") == 9,
                xml != nullptr ? "stateVersion = " + xml->getStringAttribute ("stateVersion", "absent") : String ("etat PrismEQ introuvable dans l'enveloppe VST3"));
 
         // Simulate a project saved with PrismEQ 1.0.0: no version, no input / bypass parameters
@@ -895,7 +895,7 @@ void testPresets()
         r.settle();
         const double t0 = stateValue (*r.p, "b0_type"), f0 = stateValue (*r.p, "b0_freq"), s0 = stateValue (*r.p, "b0_slope"), u5 = stateValue (*r.p, "b5_used");
         check ("Preset Basse : bande 1 = coupe-bas 30 Hz 24 dB/oct, bandes inutilisees vides",
-               (int) t0 == eq::LowCut && std::abs (f0 - 30.0) < 0.01 && (int) s0 == 3 && u5 < 0.5,
+               (int) t0 == eq::LowCut && std::abs (f0 - 30.0) < 0.01 && (int) s0 == 24.0 && u5 < 0.5,
                "type " + String ((int) t0) + ", " + String (f0, 1) + " Hz, pente " + String ((int) s0));
         const double sub = r.sineGain (12.0, 0.25f, 0.25f, 2.0)[0];
         check ("Preset Basse : l'audio suit (12 Hz fortement coupe)", sub < -20.0, db (sub));
@@ -957,11 +957,11 @@ void testFirDesign()
     section ("Conception des filtres FIR (modes Naturel et Lineaire)");
     const double sr = 48000;
     {
-        const auto dig = eq::design (eq::Bell, 1000, 6, 1, 1, sr);
+        const auto dig = eq::design (eq::Bell, 1000, 6, 1, eq::slopeFromIndex (1), sr);
         double worst = 0;
-        for (double f : { 100.0, 500.0, 1000.0, 2000.0 }) worst = jmax (worst, std::abs (eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, 1, f) - eq::magnitudeDb (dig, f, sr)));
+        for (double f : { 100.0, 500.0, 1000.0, 2000.0 }) worst = jmax (worst, std::abs (eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, eq::slopeFromIndex (1), f) - eq::magnitudeDb (dig, f, sr)));
         check ("Prototype analogique = filtre numerique loin de Nyquist (< 0.05 dB)", worst < 0.05, db (worst));
-        const double cut = eq::analogMagnitudeDb (eq::LowCut, 100, 0, 0.7071, 3, 100.0);
+        const double cut = eq::analogMagnitudeDb (eq::LowCut, 100, 0, 0.7071, eq::slopeFromIndex (3), 100.0);
         check ("Coupe-bas analogique 24 dB/oct : -3.01 dB a la coupure", std::abs (cut + 3.01) < 0.02, db (cut));
     }
     {
@@ -973,7 +973,7 @@ void testFirDesign()
         check ("Naturel sans bande : impulsion a t = 0 (latence 0)", idn.latency == 0 && std::abs (idn.ll[0] - 1.0f) < 1e-4f);
     }
     {
-        std::vector<eq::FirBand> bands { { eq::Bell, 1, eq::StereoBoth, 1000, 6, 1 }, { eq::LowCut, 3, eq::StereoBoth, 80, 0, 0.7071 } };
+        std::vector<eq::FirBand> bands { { eq::Bell, eq::slopeFromIndex (1), eq::StereoBoth, 1000, 6, 1 }, { eq::LowCut, eq::slopeFromIndex (3), eq::StereoBoth, 80, 0, 0.7071 } };
         const auto k = eq::designFir (bands, sr, 8192, true);
         float asym = 0;
         for (int i = 1; i < 4096; ++i) asym = jmax (asym, std::abs (k.ll[(size_t) (4096 - i)] - k.ll[(size_t) (4096 + i)]));
@@ -981,23 +981,23 @@ void testFirDesign()
         double worst = 0; String where;
         for (double f : { 200.0, 700.0, 1000.0, 3000.0, 10000.0 })
         {
-            const double m = kernelDb (k.ll, f, sr), e = eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, 1, f) + eq::analogMagnitudeDb (eq::LowCut, 80, 0, 0.7071, 3, f);
+            const double m = kernelDb (k.ll, f, sr), e = eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, eq::slopeFromIndex (1), f) + eq::analogMagnitudeDb (eq::LowCut, 80, 0, 0.7071, eq::slopeFromIndex (3), f);
             if (std::abs (m - e) > worst) { worst = std::abs (m - e); where = String (f, 0) + " Hz"; }
         }
         check ("Lineaire : amplitude = prototype analogique (< 0.1 dB, 200 Hz - 10 kHz)", worst < 0.1, db (worst) + " a " + where);
         check ("Bandes stereo seulement : pas de termes croises", ! k.cross);
     }
     {
-        std::vector<eq::FirBand> ms { { eq::Bell, 1, eq::MidOnly, 1000, 6, 1 } };
+        std::vector<eq::FirBand> ms { { eq::Bell, eq::slopeFromIndex (1), eq::MidOnly, 1000, 6, 1 } };
         const auto k = eq::designFir (ms, sr, 4096, true);
         check ("Bande Mid : termes croises L<->R presents", k.cross);
     }
     {
         // Natural vs zero latency near Nyquist: bell +6 dB at 15 kHz, Q 1, at 44.1 kHz
         const double sr2 = 44100;
-        const auto k = eq::designFir ({ { eq::Bell, 1, eq::StereoBoth, 15000, 6, 1 } }, sr2, 8192, false);
-        const double nat = kernelDb (k.ll, 19000, sr2), ana = eq::analogMagnitudeDb (eq::Bell, 15000, 6, 1, 1, 19000);
-        const double iir = eq::magnitudeDb (eq::design (eq::Bell, 15000, 6, 1, 1, sr2), 19000, sr2);
+        const auto k = eq::designFir ({ { eq::Bell, eq::slopeFromIndex (1), eq::StereoBoth, 15000, 6, 1 } }, sr2, 8192, false);
+        const double nat = kernelDb (k.ll, 19000, sr2), ana = eq::analogMagnitudeDb (eq::Bell, 15000, 6, 1, eq::slopeFromIndex (1), 19000);
+        const double iir = eq::magnitudeDb (eq::design (eq::Bell, 15000, 6, 1, eq::slopeFromIndex (1), sr2), 19000, sr2);
         check ("Naturel : suit la courbe analogique pres de Nyquist (19 kHz, < 0.3 dB)", std::abs (nat - ana) < 0.3, "naturel " + db (nat) + " / analogique " + db (ana));
         check ("... la ou le mode zero latence s'en ecarte (> 1 dB) : algorithmes vraiment differents", std::abs (iir - ana) > 1.0, "zero latence " + db (iir));
         int peak = 0; for (int i = 1; i < 8192; ++i) if (std::abs (k.ll[(size_t) i]) > std::abs (k.ll[(size_t) peak])) peak = i;
@@ -1055,7 +1055,7 @@ void testPhaseModes()
         for (double f : { 200.0, 700.0, 1000.0, 3000.0, 10000.0 })
         {
             const double m = r.sineGain (f)[0];
-            const double e = eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, 1, f) + eq::analogMagnitudeDb (eq::LowCut, 80, 0, 0.7071, 3, f);
+            const double e = eq::analogMagnitudeDb (eq::Bell, 1000, 6, 1, eq::slopeFromIndex (1), f) + eq::analogMagnitudeDb (eq::LowCut, 80, 0, 0.7071, eq::slopeFromIndex (3), f);
             if (std::abs (m - e) > worst) { worst = std::abs (m - e); where = String (f, 0) + " Hz : " + db (m) + " / " + db (e); }
         }
         check ("Lineaire : amplitude mesuree = courbe analogique (< 0.2 dB)", worst < 0.2, "pire " + where);
@@ -1095,7 +1095,7 @@ void testPhaseModes()
         Rig r (44100, 512);
         r.band (0, eq::Bell, 15000, 6, 1);
         setPhaseMode (r, 1);
-        const double nat = r.sineGain (19000)[0], ana = eq::analogMagnitudeDb (eq::Bell, 15000, 6, 1, 1, 19000);
+        const double nat = r.sineGain (19000)[0], ana = eq::analogMagnitudeDb (eq::Bell, 15000, 6, 1, eq::slopeFromIndex (1), 19000);
         check ("Naturel : 19 kHz suit la courbe analogique (< 0.3 dB)", std::abs (nat - ana) < 0.3, db (nat) + " / " + db (ana));
         auto ir = impulseResponse (r, 4096);
         int peak = 0;
@@ -1185,11 +1185,11 @@ void testSketch()
     struct Case { const char* name; std::vector<double> t; int maxBands; double maxErr; };
     const std::vector<Case> cases {
         { "Bosse +6 dB a 1 kHz (1 octave)", target ([] (double f) { const double x = std::log2 (f / 1000.0); return 6.0 * std::exp (-x * x / (2 * 0.5 * 0.5)); }), 3, 1.0 },
-        { "Graves +4 dB (shelf a 200 Hz)", target ([] (double f) { return eq::analogMagnitudeDb (eq::LowShelf, 200, 4, 0.71, 1, f); }), 2, 0.7 },
+        { "Graves +4 dB (shelf a 200 Hz)", target ([] (double f) { return eq::analogMagnitudeDb (eq::LowShelf, 200, 4, 0.71, eq::slopeFromIndex (1), f); }), 2, 0.7 },
         { "Pente +2 dB/octave (bornee a +/-10)", target ([] (double f) { return jlimit (-10.0, 10.0, 2.0 * std::log2 (f / 1000.0)); }), 8, 1.5 },
         { "Combinaison : +5 a 300 Hz, -4 a 3 kHz, aigus +3",
           target ([] (double f) { const double a = std::log2 (f / 300.0), b = std::log2 (f / 3000.0);
-                                  return 5.0 * std::exp (-a * a / 0.18) - 4.0 * std::exp (-b * b / 0.12) + eq::analogMagnitudeDb (eq::HighShelf, 9000, 3, 0.71, 1, f); }), 8, 1.0 },
+                                  return 5.0 * std::exp (-a * a / 0.18) - 4.0 * std::exp (-b * b / 0.12) + eq::analogMagnitudeDb (eq::HighShelf, 9000, 3, 0.71, eq::slopeFromIndex (1), f); }), 8, 1.0 },
     };
     for (auto& c : cases)
     {
@@ -1255,7 +1255,7 @@ void testMatch()
                "ecart max " + db (worst) + ", " + String ((int) bands.size()) + " bande(s), " + String (a.seconds (sr), 1) + " s analysees");
     }
     {
-        const auto bell = eq::design (eq::Bell, 1000, 6, 1, 1, sr), shelf = eq::design (eq::HighShelf, 5000, -4, 0.71, 1, sr);
+        const auto bell = eq::design (eq::Bell, 1000, 6, 1, eq::slopeFromIndex (1), sr), shelf = eq::design (eq::HighShelf, 5000, -4, 0.71, eq::slopeFromIndex (1), sr);
         eq::SpectrumAverager ref, src;
         learn (ref, { bell, shelf }, 3); learn (src, {}, 4);
         const auto c = eq::matchCorrection (ref.gridDb (sr), src.gridDb (sr), 1.0);
@@ -1294,7 +1294,7 @@ void testMatch()
     }
     {
         // very deep difference: limited to 12 dB
-        const auto notch = eq::design (eq::Bell, 2000, -30, 2, 1, sr);
+        const auto notch = eq::design (eq::Bell, 2000, -30, 2, eq::slopeFromIndex (1), sr);
         eq::SpectrumAverager ref, src;
         learn (ref, { notch }, 5); learn (src, {}, 6);
         const auto c = eq::matchCorrection (ref.gridDb (sr), src.gridDb (sr), 1.0);
@@ -1641,14 +1641,15 @@ void testSpectralHosted()
 void testCpu()
 {
     section ("Consommation CPU (24 bandes, dont 8 dynamiques et 4 en M/S, 10 s de son)");
-    auto measure = [] (int phaseMode)
+    auto measure = [] (int phaseMode, double steep = 0.0)
     {
         Rig r (48000, 512);
         for (int b = 0; b < 24; ++b)
         {
             const float f = 40.0f * std::pow (400.0f, b / 23.0f);
             const int type = b == 0 ? eq::LowCut : b == 23 ? eq::HighCut : (b % 5 == 0 ? eq::HighShelf : eq::Bell);
-            r.band (b, type, f, b % 2 == 0 ? 3.0f : -3.0f, 1.2f, 3, b % 6 == 1 ? eq::MidOnly : eq::StereoBoth);
+            r.band (b, type, f, b % 2 == 0 ? 3.0f : -3.0f, 1.2f, eq::isCut (type) ? 3 : 1, b % 6 == 1 ? eq::MidOnly : eq::StereoBoth);
+            if (steep > 0.0) r.param ("Bande " + String (b + 1) + " Pente")->setValueNotifyingHost ((float) eq::slopeToNorm (steep));
             if (b % 3 == 1) { r.set (b, "Dynamique", 1.0f); r.set (b, "Plage dynamique", -6.0f); r.set (b, "Seuil", -30.0f); }
         }
         if (phaseMode != 0) setPhaseMode (r, phaseMode, 1);
@@ -1664,6 +1665,8 @@ void testCpu()
     };
     const double zl = measure (0), nat = measure (1), lin = measure (2);
     check ("Zero latence : < 10 % d'un coeur", zl < 10.0, String (zl, 2) + " %");
+    const double worst = measure (0, 93.0);
+    check ("Zero latence, pire cas : les 24 bandes a 93 dB/oct, < 25 % d'un coeur", worst < 25.0, String (worst, 2) + " %");
     check ("Naturelle : < 40 % d'un coeur", nat < 40.0, String (nat, 2) + " %");
     check ("Lineaire (moyenne) : < 40 % d'un coeur", lin < 40.0, String (lin, 2) + " %");
 }
@@ -1702,6 +1705,223 @@ void testFlatTiltBrickwall()
     }
 }
 
+String typeLabel (int t)
+{
+    static const char* n[] = { "Cloche", "Shelf grave", "Coupe-bas", "Shelf aigu", "Coupe-haut", "Notch", "Passe-bande", "Tilt", "Passe-tout", "Tilt plat" };
+    return n[t];
+}
+
+// --- Continuous slopes: filter design ---
+void testSlopeDesign()
+{
+    section ("Pentes continues (calcul des filtres) : coupure, pente, continuite, stabilite");
+    using eq::Slope;
+    const double sr = 48000;
+    {
+        double w3 = 0, bump = -100, ideal = 0; String where;
+        for (int type : { eq::LowCut, eq::HighCut })
+            for (double s = 6.5; s < 96.0; s += 0.7)
+            {
+                const eq::AnalogCurve c (type, 1000, 0, 0.7071067811865476, Slope (s));
+                w3 = jmax (w3, std::abs (c.db (1000) + 3.0103));
+                for (double o = -5; o <= 5; o += 0.05)     // o > 0 = towards the pass band
+                {
+                    const double d = c.db (1000.0 * std::pow (2.0, type == eq::LowCut ? o : -o));
+                    if (o >= 0) bump = jmax (bump, d);
+                    const double perfect = -10.0 * std::log10 (1.0 + std::pow (2.0, -2.0 * s / 6.0 * o));
+                    if (perfect > -100.0 && std::abs (d - perfect) > ideal) { ideal = std::abs (d - perfect); where = String (s, 1) + " dB/oct, " + String (o, 1) + " oct"; }
+                }
+            }
+        check ("Coupe-bas / coupe-haut, 128 pentes de 6,5 a 95,8 dB/oct chacun : -3 dB a la coupure", w3 < 0.01, "ecart " + db (w3));
+        check ("... aucune bosse audible dans la bande passante (< 0.2 dB)", bump < 0.2, db (bump));
+        check ("... courbe ideale suivie jusqu'a -100 dB (< 2.5 dB)", ideal < 2.5, db (ideal) + " a " + where);
+    }
+    {
+        double ends = 0, mid = 0, rise = 0;
+        for (int type : { eq::LowShelf, eq::HighShelf, eq::TiltShelf })
+            for (double g : { -18.0, 6.0, 24.0 })
+                for (double s = 6.0; s <= 96.0; s += 1.9)
+                {
+                    const eq::AnalogCurve c (type, 1000, g, 0.7071067811865476, Slope (s));
+                    const double off = type == eq::TiltShelf ? -g * 0.5 : 0.0, lo = c.db (1e-3), hi = c.db (1e9);
+                    ends = jmax (ends, std::abs (lo - ((type == eq::LowShelf ? g : 0.0) + off)), std::abs (hi - ((type == eq::LowShelf ? 0.0 : g) + off)));
+                    mid  = jmax (mid, std::abs (c.db (1000) - (g * 0.5 + off)));
+                    double prev = lo;
+                    const double dir = (type == eq::LowShelf ? -1.0 : 1.0) * (g > 0 ? 1.0 : -1.0);
+                    for (double o = -8; o <= 8; o += 0.1) { const double d = c.db (1000.0 * std::pow (2.0, o)); rise = jmax (rise, dir * (prev - d)); prev = d; }
+                }
+        check ("Shelves et Tilt, 6 a 96 dB/oct : gain exact aux extremites, moitie du gain a la frequence", ends < 0.05 && mid < 0.01, db (ends) + " / " + db (mid));
+        check ("... sans oscillation (courbe monotone a 0.1 dB pres)", rise < 0.1, db (rise));
+        const double soft = eq::analogMagnitudeDb (eq::HighShelf, 1000, 12, 0.7071, Slope (12), 700), steep = eq::analogMagnitudeDb (eq::HighShelf, 1000, 12, 0.7071, Slope (48), 700);
+        check ("Shelf aigu +12 dB a 1 kHz : 48 dB/oct touche moins 700 Hz que 12 dB/oct", steep < soft - 1.5, db (steep) + " contre " + db (soft));
+    }
+    {
+        double peak = 0, edge = 0, far = 0;
+        for (double g : { -18.0, 6.0, 24.0 })
+            for (double q : { 0.5, 1.0, 6.0 })
+                for (double s = 12.0; s <= 96.0; s += 1.9)
+                {
+                    const eq::AnalogCurve c (eq::Bell, 1000, g, q, Slope (s));
+                    const double half = std::asinh (1.0 / (2.0 * q));
+                    peak = jmax (peak, std::abs (c.db (1000) - g));
+                    edge = jmax (edge, std::abs (c.db (1000.0 * std::exp (half)) - g * 0.5), std::abs (c.db (1000.0 * std::exp (-half)) - g * 0.5));
+                    far  = jmax (far, std::abs (c.db (1e-2)), std::abs (c.db (1e8)));
+                }
+        check ("Cloche, 12 a 96 dB/oct : gain exact au centre, largeur conservee (moitie du gain aux bords)", peak < 0.01 && edge < 0.01 && far < 0.05,
+               db (peak) + " / " + db (edge) + " / " + db (far));
+        const double soft = eq::analogMagnitudeDb (eq::Bell, 1000, 12, 1, eq::kSlope12, 3000), steep = eq::analogMagnitudeDb (eq::Bell, 1000, 12, 1, Slope (72), 3000);
+        check ("Cloche raide : ne deborde plus a 3 kHz", soft > 1.0 && steep < 0.05, db (steep) + " contre " + db (soft));
+        const eq::AnalogCurve notch (eq::Notch, 1000, 0, 2, Slope (45)), pass (eq::BandPass, 1000, 0, 2, Slope (45));
+        const double e = 1000.0 * std::exp (std::asinh (0.25));
+        check ("Notch / Passe-bande a 45 dB/oct : -3 dB aux bords, centre a -80 dB ou moins / 0 dB",
+               std::abs (notch.db (e) + 3.01) < 0.05 && std::abs (pass.db (e) + 3.01) < 0.05 && notch.db (1000.001) < -80 && std::abs (pass.db (1000)) < 0.05,
+               db (notch.db (e)) + " / " + db (pass.db (e)) + " / " + db (notch.db (1000.001)) + " / " + db (pass.db (1000)));
+    }
+    {
+        // turning the knob by 0.1 dB/oct must never make the curve jump, whole orders included
+        double worst = 0; String where;
+        for (int type : { eq::Bell, eq::LowShelf, eq::LowCut, eq::HighShelf, eq::HighCut, eq::Notch, eq::BandPass, eq::TiltShelf })
+            for (double q : { 0.4, 0.7071, 3.0 })
+                for (int i = eq::isBandShaped (type) ? 120 : 60; i < 960; ++i)
+                {
+                    const eq::AnalogCurve a (type, 1000, 12, q, Slope (i * 0.1)), b (type, 1000, 12, q, Slope ((i + 1) * 0.1));
+                    for (double o = -3; o <= 3; o += 0.23)
+                    {
+                        const double f = 1000.0 * std::pow (2.0, o), da = a.db (f), dbb = b.db (f);
+                        if (da > -40 && std::abs (da - dbb) > worst) { worst = std::abs (da - dbb); where = typeLabel (type) + " Q " + String (q, 1) + " a " + String (i * 0.1, 1) + " dB/oct, " + String (o, 1) + " oct"; }
+                    }
+                }
+        check ("Continuite : 0,1 dB/oct de plus ne deplace jamais la courbe de plus de 0.6 dB", worst < 0.6, db (worst) + " (" + where + ")");
+    }
+    {
+        int unstable = 0, total = 0; double worst = 0; String where;
+        for (int type : { eq::Bell, eq::LowShelf, eq::LowCut, eq::HighShelf, eq::HighCut, eq::Notch, eq::BandPass, eq::TiltShelf })
+            for (double f : { 10.0, 100.0, 3000.0, 23900.0 })
+                for (double q : { 0.025, 0.7071, 40.0 })
+                    for (double g : { -60.0, 3.0, 60.0 })
+                        for (double s = 6.0; s <= 96.0; s += 2.3)
+                        {
+                            const auto c = eq::design (type, f, g, q, Slope (s), sr);
+                            ++total;
+                            for (int i = 0; i < c.n; ++i)
+                            {
+                                const auto& x = c.s[(size_t) i];
+                                if (! (std::abs (x.a2) < 1.0 && std::abs (x.a1) < 1.0 + x.a2)) { ++unstable; where = typeLabel (type) + " " + String (f) + " Q " + String (q, 3) + " g " + String (g) + " s " + String (s, 1); break; }
+                            }
+                            if (f < 200 && std::abs (g) < 10 && q > 0.1)      // far below Nyquist: digital = analog
+                                worst = jmax (worst, std::abs (eq::magnitudeDb (c, f * 1.1, sr) - eq::analogMagnitudeDb (type, f, g, q, Slope (s), f * 1.1)));
+                        }
+        check ("Stabilite : poles dans le cercle unite pour " + String (total) + " reglages, extremes compris", unstable == 0, String (unstable) + " instables " + where);
+        check ("Filtre numerique = prototype analogique loin de Nyquist (< 0.1 dB)", worst < 0.1, db (worst));
+    }
+    {
+        double worst = 0;
+        for (int i = 0; i < eq::numSlopes; ++i) worst = jmax (worst, std::abs (eq::slopeFromNorm (i / 8.0) - eq::slopeDb[i]), std::abs (eq::slopeToNorm (eq::slopeDb[i]) - i / 8.0));
+        for (double s = 6; s < 96; s += 0.3) worst = jmax (worst, std::abs (eq::slopeFromNorm (eq::slopeToNorm (s)) - s));
+        check ("Automation : les 9 anciens crans gardent leur position", worst < 1e-9, String (worst));
+    }
+}
+
+// --- Continuous slopes on the hosted VST3 ---
+void testSlopeHosted()
+{
+    section ("Pentes continues sur le VST3 (mesures, modes de phase, clics, anciens projets)");
+    const double sr = 48000;
+    auto setSlope = [] (Rig& r, int b, double s) { r.param ("Bande " + String (b + 1) + " Pente")->setValueNotifyingHost ((float) eq::slopeToNorm (s)); };
+    struct Case { const char* name; int type; float f, g, q; double s; };
+    const Case cases[] = { { "Coupe-bas 31 dB/oct", eq::LowCut, 200, 0, 0.7071f, 31 }, { "Coupe-haut 9 dB/oct", eq::HighCut, 2000, 0, 0.7071f, 9 },
+                           { "Cloche 40 dB/oct", eq::Bell, 1000, 9, 1, 40 }, { "Shelf aigu 48 dB/oct", eq::HighShelf, 3000, -8, 0.7071f, 48 },
+                           { "Shelf grave 7 dB/oct", eq::LowShelf, 300, 8, 0.7071f, 7 }, { "Notch 24 dB/oct", eq::Notch, 1000, 0, 2, 24 },
+                           { "Passe-bande 65 dB/oct", eq::BandPass, 1000, 0, 1, 65 } };
+    for (auto& c : cases)
+    {
+        Rig r (sr, 512);
+        r.band (0, c.type, c.f, c.g, c.q); setSlope (r, 0, c.s);
+        r.settle (0.3);
+        const auto cas = eq::design (c.type, c.f, c.g, c.q, eq::Slope (c.s), sr);
+        double worst = 0, worstLin = 0;
+        const double fs[] = { 80.0, 150.0, 400.0, 700.0, 1500.0, 2500.0, 5000.0 };
+        for (double f : fs) { const double e = eq::magnitudeDb (cas, f, sr); if (e > -60) worst = jmax (worst, std::abs (r.sineGain (f)[0] - e)); }
+        setPhaseMode (r, 2);
+        for (double f : fs) { const double e = eq::analogMagnitudeDb (c.type, c.f, c.g, c.q, eq::Slope (c.s), f); if (e > -50) worstLin = jmax (worstLin, std::abs (r.sineGain (f)[0] - e)); }
+        check (String (c.name) + " : son = courbe affichee (zero latence < 0.1 dB, lineaire < 0.3 dB)", worst < 0.1 && worstLin < 0.3, db (worst) + " / " + db (worstLin));
+    }
+    {
+        Rig r (48000, 256);
+        r.band (0, eq::LowCut, 300, 0, 0.7071f); setSlope (r, 0, 25); r.settle (0.3);
+        const double k = clickTest (r, [&] { setSlope (r, 0, 29); });
+        check ("Pente 25 -> 29 dB/oct pendant la lecture : pas de clic", k < 1.5, String (k, 2));
+    }
+    for (int type : { (int) eq::LowCut, (int) eq::Bell, (int) eq::HighShelf })
+    {
+        // the knob turned from one end to the other within a second, while a 1 kHz tone plays
+        Rig r (48000, 128);
+        r.band (0, type, type == eq::LowCut ? 700.0f : 800.0f, 9, 0.7071f); setSlope (r, 0, 12); r.settle (0.3);
+        const int n = 72000;
+        AudioBuffer<float> io (2, n);
+        for (int i = 0; i < n; ++i) for (int c = 0; c < 2; ++c) io.setSample (c, i, 0.25f * (float) std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / sr));
+        MidiBuffer midi;
+        for (int s = 0; s < n; s += 128)
+        {
+            if (s >= 12000 && s < 60000) setSlope (r, 0, 12.0 + 84.0 * (s - 12000) / 48000.0);
+            AudioBuffer<float> view (io.getArrayOfWritePointers(), 2, s, jmin (128, n - s));
+            r.p->processBlock (view, midi);
+        }
+        const double k = clickRatio (io, 0, 11000, n - 1, 2.0 * MathConstants<double>::pi * 1000.0 / sr);
+        check (typeLabel (type) + " : balayage 12 -> 96 dB/oct en 1 s sans clic", k < 1.5, String (k, 2));
+    }
+    {
+        // wide steep bell moved by its dynamics: the sections must stay consistent while the gain moves
+        Rig r (48000, 128);
+        r.band (0, eq::Bell, 1000, 12, 0.3f); setSlope (r, 0, 40);
+        r.set (0, "Dynamique", 1.0f); r.set (0, "Plage dynamique", -24.0f); r.set (0, "Seuil", -40.0f);
+        r.settle (0.3);
+        const int n = 96000;
+        AudioBuffer<float> io (2, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double env = 0.02 + 0.2 * (0.5 - 0.5 * std::cos (2.0 * MathConstants<double>::pi * 2.0 * i / sr));
+            for (int c = 0; c < 2; ++c) io.setSample (c, i, (float) (env * std::sin (2.0 * MathConstants<double>::pi * 1000.0 * i / sr)));
+        }
+        r.run (io);
+        double worst = 0;
+        for (int s = 24000; s + 480 < n; s += 240) worst = jmax (worst, clickRatio (io, 0, s, s + 480, 2.0 * MathConstants<double>::pi * 1000.0 / sr));
+        check ("Cloche large et raide en dynamique (+12 -> -12 dB) : pas de clic", worst < 1.5, String (worst, 2));
+    }
+    {
+        // a project saved by version 8: step indices, and a bell that remembered an unused slope
+        MemoryBlock state;
+        {
+            Rig r (48000, 512);
+            r.band (0, eq::LowCut, 100, 0, 0.7071f); r.band (1, eq::Bell, 1000, 6, 1); r.band (2, eq::HighCut, 9000, 0, 0.7071f);
+            r.settle();
+            r.p->getStateInformation (state);
+        }
+        auto outer = AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto* comp = outer->getChildByName ("IComponent");
+        MemoryBlock inner; inner.fromBase64Encoding (comp->getAllSubText());
+        auto xml = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize());
+        xml->setAttribute ("stateVersion", 8);
+        for (int b = 0; b < kNumBands; ++b)
+            xml->getChildByAttribute ("id", params::bandId (b, "slope"))->setAttribute ("value", b == 0 ? 3.0 : b == 1 ? 5.0 : b == 2 ? 8.0 : 1.0);
+        MemoryBlock oldInner; AudioProcessor::copyXmlToBinary (*xml, oldInner);
+        comp->deleteAllTextElements(); comp->addTextElement (oldInner.toBase64Encoding());
+        MemoryBlock old; AudioProcessor::copyXmlToBinary (*outer, old);
+        Rig r (48000, 512);
+        r.p->setStateInformation (old.getData(), (int) old.getSize());
+        r.settle();
+        const double s0 = stateValue (*r.p, "b0_slope"), s1 = stateValue (*r.p, "b1_slope"), s2 = stateValue (*r.p, "b2_slope"), s3 = stateValue (*r.p, "b3_slope");
+        check ("Projet v8 : cran 3 -> 24 dB/oct, Brickwall conserve, bandes inutilisees a 12", s0 == 24.0 && s2 == 120.0 && s3 == 12.0, String (s0) + " / " + String (s2) + " / " + String (s3));
+        check ("Projet v8 : une Cloche garde son ancien son (12 dB/oct, meme si un cran etait memorise)", s1 == 12.0, String (s1));
+        const double g = r.sineGain (50)[0], e = eq::magnitudeDb (eq::design (eq::LowCut, 100, 0, 0.7071, eq::slopeFromIndex (3), sr), 50, sr);
+        check ("Projet v8 : son identique a 50 Hz", std::abs (g - e) < 0.1, db (g));
+    }
+    {
+        const auto v1 = bandclip::fromText ("<PrismEQBands version=\"1\"><BAND type=\"2\" freq=\"100\" slope=\"5\"/><BAND type=\"0\" freq=\"900\" slope=\"5\"/></PrismEQBands>");
+        check ("Bandes copiees avec une ancienne version : pentes converties", v1.size() == 2 && v1[0].at ("slope") == 48.0f && v1[1].at ("slope") == 12.0f);
+    }
+}
+
 // --- Copy / paste of bands (text format exchanged through the system clipboard) ---
 void testClipboard()
 {
@@ -1736,7 +1956,7 @@ void testAutoGainInvert()
         double b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
         // audible band only: the generator also has energy below 20 Hz, which auto gain
         // deliberately ignores (it is computed over 20 Hz - 20 kHz)
-        const auto hp = eq::design (eq::LowCut, 20.0, 0.0, 0.7071, 3, 48000.0);
+        const auto hp = eq::design (eq::LowCut, 20.0, 0.0, 0.7071, eq::slopeFromIndex (3), 48000.0);
         double hz[eq::maxSections][2] {};
         for (int i = 0; i < n; ++i)
         {
@@ -2108,6 +2328,8 @@ int main (int argc, char* argv[])
         testFirDesign();
         testPhaseModes();
         testFlatTiltBrickwall();
+        testSlopeDesign();
+        testSlopeHosted();
         testSketch();
         testMatch();
         testSpectralModule();

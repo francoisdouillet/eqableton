@@ -52,9 +52,8 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ✅ État versionné (`stateVersion` = 2) ; un état de la v1.0.0 se charge, Entrée et Bypass reprennent leur valeur par défaut
   (dans le chemin VST3, JUCE le garantit déjà ; le code de `setStateInformation` est un filet de sécurité pour les autres formats)
 - ✅ Sauvegarde / restauration des 246 paramètres (via le VST3 compilé)
-- 🧪 Pentes 72 et 96 dB/oct (calcul seulement)
 - 👂 Sauvegarde / réouverture d'un projet Ableton, automation, écoute
-- ❌ Pentes personnalisées / fractionnaires (architecture : `design()` prend l'ordre en paramètre, extensible)
+- ✅ Pentes continues : voir plus bas
 
 ### Interface (étape 4)
 - 👂 Graphique 10 Hz – 30 kHz, grille, courbe globale, nœuds colorés (creux = bande désactivée)
@@ -137,7 +136,18 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ✅ Modifier une bande en mode FIR : nouveau filtre calculé (20 fois/s max) et fondu enchaîné par JUCE
 - 👂 Interface : choix du mode et de la résolution (en bas à droite), latence affichée, courbe = celle du mode actif
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
-  (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~30 ms + latence) le temps que l'hôte se recale
+  (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~80 ms + latence) le temps que l'hôte se recale
+
+### Pentes continues (02/12/2026) — `Source/dsp/FilterSlope.h`
+- ✅ De 6 à 96 dB/oct, toute valeur : coupe-bas, coupe-haut, Shelves, Tilt. De 12 à 96 : Cloche, Notch, Passe-bande. Brickwall au bout (coupes seulement)
+- ✅ Les pentes entières des coupes et le 12 dB/oct des autres formes gardent les formules d'avant : même son
+- ✅ Entre deux ordres : les pôles glissent d'un ordre à l'autre ; −3 dB exact à la coupure, bosse < 0,2 dB, écart à la courbe idéale < 1,7 dB
+  jusqu'à −100 dB ; Shelves et Cloches : gain et largeur exacts ; 0,1 dB/oct de plus ne déplace jamais la courbe de plus de 0,6 dB
+- ✅ Stable sur 11 520 réglages extrêmes ; son = courbe affichée en zéro latence et en phase linéaire ; balayage 12 → 96 en 1 s sans clic
+- ✅ Anciens projets, presets et bandes copiées convertis (état v9) ; l'automation garde ses positions ; une Cloche d'un ancien projet reste à 12 dB/oct
+- ✅ Réglage : barre « dB/oct » de la bande (double-clic : 12), Maj+molette sur un point, menu du clic droit
+- 👂 À écouter : Cloches et Shelves très raides (elles résonnent davantage autour de leurs bords, comme tout filtre raide)
+- ℹ️ En détection « Spectral », la zone traitée par la dynamique ne dépend pas de la pente
 
 ### Nouvelle interface « prisme » (02/12/2026) — `Source/gui/*`
 - 👂 Principe : **la couleur indique la fréquence** (rouge = graves, violet = aigus) : points, courbe, spectre, réglages de la bande choisie.
@@ -218,7 +228,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Spectral dynamics | 🟡 | 👂 fait et testé synthétiquement, écoute à valider ; ~43 ms de latence, L/R liés |
 | Surround / Dolby Atmos 9.1.6 | ⛔ | hors périmètre (Ableton = stéréo) |
 | EQ Sketch | ✅ | bouton « ✎ Dessiner » ; dessin → 1 à quelques bandes (≤ 1 dB d'écart, tremblements ignorés) ; Ctrl+Z annule |
-| Pente continue jusqu'à 96 dB/oct pour tous les types | 🟡 | 6–96 dB/oct par crans, coupe-bas/haut seulement |
+| Pente continue jusqu'à 96 dB/oct pour tous les types | ✅ | 6–96 dB/oct en continu (12–96 pour Cloche, Notch, Passe-bande) ; sans objet pour Passe-tout et Tilt plat |
 | Pente « Brickwall » (coupe-bas / coupe-haut) | 🟡 | vrai mur en Naturelle / Linéaire (−120 dB à 1/6 d'octave) ; 96 dB/oct en zéro latence |
 | Instance list (voir / régler les autres instances) | ❌ | étape 11 |
 | Grand affichage interactif, sélection multiple | ✅ | |
@@ -251,10 +261,12 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | Formats VST / VST3 / AU / CLAP / AAX | 🟡 | VST3 + AU + Standalone ; CLAP possible ; VST2 et AAX nécessitent des SDK sous licence |
 
 ## Bugs connus
-Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
+Aucun bug connu ouvert.
+Corrigé le 02/12/2026 : clic rare au passage en phase linéaire (ou naturelle) quand le nouveau filtre, préparé en arrière-plan, arrivait en retard
+(vu sur le Mac de GitHub, reproduit en retardant le filtre exprès) : le son ne remonte plus avant son arrivée. (Corrigés à l'étape 3 : saisie kHz, clics de type / pente / désactivation, NaN.)
 
 ## À noter
-- Paramètres : 11 globaux + 24 × 19 = 467 (+ 1 « programme ») ; état version 8. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
+- Paramètres : 11 globaux + 24 × 19 = 467 (+ 1 « programme ») ; état version 9. Le type « Passe-tout » a été ajouté en fin de liste pour ne pas changer les types des projets existants.
 - Tests dans Ableton (sauvegarde du projet, automation, écoute) : manuels, procédure donnée à chaque étape.
 
 ## Commandes
@@ -284,3 +296,4 @@ Aucun bug connu ouvert. (Corrigés à l'étape 3 : saisie kHz, clics de type / p
   Corrigés en route : réduction à 65 % de la cible (lobe de la fenêtre → niveau pris sur ±2 cases) ; clic à l'activation (la correction classique retombe en douceur).
 - 01/12/2026 — Caractère (modes Character) : Propre / Doux / Chaud, coloration de la seule correction, suréchantillonnée, état v8 — 245/245 tests.
 - 02/12/2026 — Nouvelle interface « prisme » : couleur = fréquence, courbe à tirer, poignées de largeur, formes en boutons, zones nommées — 245/245 tests + 11/11 gestes.
+- 02/12/2026 — Pentes continues sur toutes les formes, état v9 ; clic rare au changement de mode de phase corrigé — 275/275 tests + 15/15 gestes.

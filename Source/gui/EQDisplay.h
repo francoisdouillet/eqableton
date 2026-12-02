@@ -69,7 +69,7 @@ public:
     // geometry, for the simulated-mouse checks (Tests/GestureCheck.h)
     float testFreqToX (double f) const { return freqToX (f); }
     float testGainToY (double g) const { return gainToY (g); }
-    juce::Point<float> testHandle (int side) const { return handlePos (primary, side); }
+    juce::Point<float> testHandle (int dir) const { return handlePos (primary, dir); }
 
 private:
     void timerCallback() override;
@@ -164,7 +164,7 @@ private:
 
     // side handles of the selected band: drag them apart or together to change Q
     bool hasWidthHandles (int b) const;
-    juce::Point<float> handlePos (int b, int side) const;      // side = -1 / +1
+    juce::Point<float> handlePos (int b, int dir) const;       // dir = -1 / +1
     int hitHandle (juce::Point<float>) const;                  // 0 = none, -1 / +1
     int hoveredHandle = 0, draggedHandle = 0, handleBand = -1;
     float handleGrabOffset = 0.0f;
