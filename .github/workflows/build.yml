@@ -164,6 +164,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4      # installer/NOUVEAUTES.md = text of the release page
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -171,9 +172,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # the tag must match the version compiled into the plugin
+          grep -q "project(PrismEQ VERSION ${GITHUB_REF_NAME#v})" CMakeLists.txt
           cd dist
           for d in PrismEQ-macOS PrismEQ-Windows; do zip -r "$d.zip" "$d"; done
           gh release create "${{ github.ref_name }}" PrismEQ-macOS.zip PrismEQ-Windows.zip \
             --repo "${{ github.repository }}" --title "PrismEQ ${{ github.ref_name }}" \
-            --notes "**Mac** : téléchargez PrismEQ-macOS.zip, double-cliquez dessus, puis suivez LISEZ-MOI.txt.
-          **Windows** : téléchargez PrismEQ-Windows.zip et suivez LISEZ-MOI.txt."
+            --notes-file ../installer/NOUVEAUTES.md

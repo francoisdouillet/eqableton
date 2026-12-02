@@ -20,7 +20,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
 | 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch, EQ Match faits ; Spectral Dynamics et coloration (Caractère) faits, 👂 écoute à valider |
 | 11 | Multi-instances | P3 | 🟡 | Liste, réglage à distance et collisions faits (👂 à valider dans Ableton) ; EQ Match avec une autre instance à venir |
-| 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.0.0 ; pas d'installateur Windows |
+| 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.1.0 ; pas d'installateur Windows |
 
 ## Architecture (section 2.2 du cahier des charges)
 
@@ -311,3 +311,4 @@ Corrigé le 02/12/2026 : clic rare au passage en phase linéaire (ou naturelle) 
 - 02/12/2026 — Nouvelle interface « prisme » : couleur = fréquence, courbe à tirer, poignées de largeur, formes en boutons, zones nommées — 245/245 tests + 11/11 gestes.
 - 02/12/2026 — Pentes continues sur toutes les formes, état v9 ; clic rare au changement de mode de phase corrigé — 275/275 tests + 15/15 gestes.
 - 02/12/2026 — Étape 11 : liste des pistes, réglage à distance, collisions — 283/283 tests, 15 gestes, 24 vérifications multi-pistes.
+- 02/12/2026 — Version 1.1.0 : notices et page de téléchargement mises à jour.

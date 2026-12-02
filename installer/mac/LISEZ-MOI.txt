@@ -1,6 +1,9 @@
 PrismEQ pour Mac - Installation en 3 étapes
 ============================================
 
+(Mise à jour : quittez Ableton, puis installez par-dessus l'ancienne version.)
+
+
 ÉTAPE 1 - Lancer l'installateur
 -------------------------------
 Double-cliquez sur « Installer PrismEQ.pkg ».
@@ -40,11 +43,14 @@ Effets Audio Units > Prism Audio > PrismEQ.
 
 UTILISATION RAPIDE
 ------------------
-  - Double-clic sur la courbe : créer une bande
-  - Glisser un point          : régler fréquence et volume
+  - Attraper la courbe et tirer : créer une bande
+  - Glisser un point            : régler fréquence et volume
   - Molette (ou 2 doigts sur le trackpad) : largeur de la bande (Q)
-  - Clic droit sur un point   : changer le type de filtre, supprimer...
-  - Maintenir Maj en glissant : réglage précis
+  - Maj + molette               : pente du filtre
+  - Double-clic sur un point    : activer ou couper la bande
+  - Clic droit sur un point     : changer le type de filtre, supprimer...
+  - Maintenir Maj en glissant   : réglage précis
+  - Bouton « Pistes »           : voir et régler les PrismEQ des autres pistes
 
 
 DÉSINSTALLER
