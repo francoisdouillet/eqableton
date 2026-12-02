@@ -5,6 +5,7 @@
 #include "../Source/PluginEditor.h"
 #include "GestureCheck.h"
 #include "TracksCheck.h"
+#include "SidechainCheck.h"
 #include <iostream>
 
 int main (int argc, char* argv[])
@@ -13,8 +14,8 @@ int main (int argc, char* argv[])
     if (argc > 1 && juce::String (argv[1]) == "gestures")
     {
         const auto pictures = argc > 2 ? juce::File (juce::String (argv[2])) : juce::File();
-        const int a = gestures::run (pictures), b = tracks::run (pictures);
-        return a != 0 ? a : b;
+        const int a = gestures::run (pictures), b = tracks::run (pictures), c = sidechain::run (pictures);
+        return a != 0 ? a : b != 0 ? b : c;
     }
     const juce::File out (juce::SystemStats::getEnvironmentVariable ("PRISMEQ_SNAPSHOT", {}));
     if (out.getFullPathName().isEmpty()) { std::cout << "set PRISMEQ_SNAPSHOT to the output .png path" << std::endl; return 1; }

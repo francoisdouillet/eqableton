@@ -138,6 +138,15 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 - ℹ️ Limites : en FIR, l'automation des bandes est appliquée à ~20 Hz (pas à l'échantillon) ; résolution Basse = graves moins précis
   (coupe-bas très raides sous ~50 Hz) ; changer de mode crée un court creux (~80 ms + latence) le temps que l'hôte se recale
 
+### Dynamique et sidechain dès le premier clic — `Source/DynamicHelper.cpp`
+- ✅ Corrigé (signalé par l'utilisateur) : « Dynamique » puis « Sidechain » ne faisait rien. La Plage restait à 0 dB, la bande écoutait la piste, et
+  elle n'écoutait que sa propre fréquence. Reproduit avec les mêmes clics : 0,0 dB à chaque kick ; après correction : −6 dB puis retour à 0
+- ✅ À l'activation d'une bande jamais réglée : Plage −6 dB, Sidechain choisi s'il joue déjà, écoute de presque tout le son, seuil calé en 2,5 s
+- ✅ Une bande déjà réglée n'est pas modifiée ; un seuil touché à la main est respecté ; un seul Ctrl+Z annule le tout
+- ✅ Bouton « Caler » ; niveau en direct autour du Seuil ; le graphique dit pourquoi rien ne bouge (Plage à 0, sidechain absent ou muet, sous le seuil)
+- ✅ Corrigé : une bande « Spectral » en Sidechain sans sidechain branché réagissait à la piste ; elle reste maintenant immobile
+- ✅ Vérifié avec les vrais boutons et un faux kick, hors écran (14 vérifications, aussi sur GitHub) ; 👂 à confirmer dans Ableton
+
 ### Plusieurs pistes (02/12/2026) — `Source/InstanceHub.h`, `dsp/CollisionMeter.h`, `gui/InstancePanel.*`, `gui/EQDisplayTracks.cpp`
 - ✅ Bouton « Pistes » : liste des PrismEQ du projet (nom, courbe, bypass) ; clic : comparer avec une seule piste ; double-clic : renommer
 - ✅ « Régler » : l'interface complète d'une autre piste dans la même fenêtre, avec son propre historique Annuler / Rétablir
@@ -312,3 +321,4 @@ Corrigé le 02/12/2026 : clic rare au passage en phase linéaire (ou naturelle) 
 - 02/12/2026 — Pentes continues sur toutes les formes, état v9 ; clic rare au changement de mode de phase corrigé — 275/275 tests + 15/15 gestes.
 - 02/12/2026 — Étape 11 : liste des pistes, réglage à distance, collisions — 283/283 tests, 15 gestes, 24 vérifications multi-pistes.
 - 02/12/2026 — Version 1.1.0 : notices et page de téléchargement mises à jour.
+- Sidechain utilisable en deux clics (défaut signalé par l'utilisateur), inclus dans la 1.1.0.

@@ -114,8 +114,16 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
                            "(dans Ableton, choisissez-la dans la section Sidechain du plugin)."));
     for (auto* c : { &stereoBox, &detBox, &srcBox }) addAndMakeVisible (*c);
 
-    scFilterBtn.setButtonText (u8 ("Filtre détecteur…"));
-    scFilterBtn.setTooltip (u8 ("Choisir la zone de fréquences que le détecteur écoute (Auto = la zone de la bande)"));
+    srcBox.onChange = [this] { if (band >= 0) proc.chooseSource (band, srcBox.getSelectedId() == 2); };
+    detBox.onChange = [this] { if (band >= 0) proc.chooseDetection (band, detBox.getSelectedId() - 1); };
+
+    fitBtn.setButtonText ("Caler");
+    fitBtn.setTooltip (u8 ("Régler le seuil tout seul, d'après le son des prochaines secondes"));
+    fitBtn.onClick = [this] { proc.fitThreshold (band); refreshEnablement(); };
+    addAndMakeVisible (fitBtn);
+
+    scFilterBtn.setButtonText (u8 ("Filtre…"));
+    scFilterBtn.setTooltip (u8 ("Choisir les fréquences que la bande écoute pour se déclencher. Auto : sa propre zone. Avec un sidechain, elle écoute presque tout le son"));
     scFilterBtn.onClick = [this] { showDetectorFilter(); };
     addAndMakeVisible (scFilterBtn);
 
@@ -123,6 +131,7 @@ BandPanel::BandPanel (PrismEQProcessor& p) : proc (p)
     dynOnBtn.setButtonText ("Dynamique");
     dynOnBtn.setTooltip (u8 ("Le gain de la bande varie selon le niveau : au-dessus du seuil, la correction "
                              "progresse jusqu'à la plage (négative = réduction, positive = augmentation)."));
+    dynOnBtn.onClick = [this] { if (dynOnBtn.getToggleState()) proc.dynamicTurnedOn (band); };
     addAndMakeVisible (dynOnBtn);
 
     scWarning.setFont (Font (FontOptions (11.0f)));
@@ -208,8 +217,10 @@ void BandPanel::setBand (int b)
     };
     slope.updateText();
     stereoAtt = std::make_unique<CA> (s, id ("stereo"), stereoBox);
-    detAtt    = std::make_unique<CA> (s, id ("det"), detBox);
-    srcAtt    = std::make_unique<CA> (s, id ("src"), srcBox);
+    detAtt    = std::make_unique<ParameterAttachment> (*s.getParameter (id ("det")), [this] (float v) { detBox.setSelectedId (roundToInt (v) + 1, dontSendNotification); });
+    srcAtt    = std::make_unique<ParameterAttachment> (*s.getParameter (id ("src")), [this] (float v) { srcBox.setSelectedId (roundToInt (v) + 1, dontSendNotification); });
+    detAtt->sendInitialUpdate();
+    srcAtt->sendInitialUpdate();
     freqAtt   = std::make_unique<SA> (s, id ("freq"), freq);
     gainAtt   = std::make_unique<SA> (s, id ("gain"), gain);
     qAtt      = std::make_unique<SA> (s, id ("q"), q);
@@ -235,20 +246,36 @@ void BandPanel::refreshEnablement()
     const bool dynamic = g && p.dynOn->load() > 0.5f;
     gain.setEnabled (g);
     dynOnBtn.setEnabled (g);
-    for (Component* c : std::initializer_list<Component*> { &dyn, &thr, &atk, &rel, &detBox, &srcBox, &scFilterBtn })
+    for (Component* c : std::initializer_list<Component*> { &dyn, &thr, &atk, &rel, &detBox, &srcBox, &scFilterBtn, &fitBtn })
         c->setEnabled (dynamic);
     slope.setEnabled (eq::hasSlope (t));
     soloBtn.setEnabled (eq::BandSolo::soloable (t));
     soloBtn.setToggleState (proc.soloBand.load() == band, dontSendNotification);
 
-    // a band triggered by the sidechain while none is connected does nothing: say so
-    const bool wantsSc = dynamic && p.src->load() > 0.5f;
-    const bool showWarn = wantsSc && ! proc.sidechainConnected.load();
-    if (showWarn != scWarning.isVisible())
+    // level read by the detector, around the threshold knob
+    const float now = proc.detPeakDb[(size_t) band].exchange (-200.0f);
+    shownLevel = dynamic ? jmax (now, shownLevel - 3.0f) : -200.0f;
+    const double pos01 = jlimit (0.0, 1.0, (shownLevel + 80.0) / 80.0);
+    if (std::abs ((double) thr.getProperties().getWithDefault ("level", -1.0) - pos01) > 0.002)
     {
-        scWarning.setText (u8 ("Aucun sidechain branché"), dontSendNotification);
-        scWarning.setVisible (showWarn);
+        thr.getProperties().set ("level", pos01);
+        thr.repaint();
     }
+
+    // a dynamic band that does nothing says why (the graph shows the full sentence)
+    using S = PrismEQProcessor::DynamicState;
+    const char* text = "";
+    switch (proc.dynamicState (band))
+    {
+        case S::noRange:         text = "Plage à 0 dB"; break;
+        case S::noSidechain:     text = "Sidechain non branché"; break;
+        case S::silentSidechain: text = "Sidechain muet"; break;
+        case S::fitting:         text = "Calage du seuil…"; break;
+        case S::belowThreshold:  text = "Sous le seuil"; break;
+        case S::off: case S::ok: break;
+    }
+    if (scWarning.getText() != u8 (text)) scWarning.setText (u8 (text), dontSendNotification);
+    scWarning.setVisible (*text != 0);
 }
 
 void BandPanel::setSelectionCount (int n)
@@ -341,9 +368,11 @@ void BandPanel::resized()
     dcol.removeFromTop (6);
     srcBox.setBounds (dcol.removeFromTop (22));
     dcol.removeFromTop (4);
-    scFilterBtn.setBounds (dcol.removeFromTop (20));
+    auto tools = dcol.removeFromTop (20);
+    fitBtn.setBounds (tools.removeFromRight (tools.getWidth() / 2 - 2));
+    scFilterBtn.setBounds (tools.withTrimmedRight (4));
     scWarning.setBounds (dcol.removeFromTop (16));
-    for (Component* c : std::initializer_list<Component*> { &dynOnBtn, &detBox, &srcBox, &scFilterBtn })
+    for (Component* c : std::initializer_list<Component*> { &dynOnBtn, &detBox, &srcBox, &scFilterBtn, &fitBtn })
         c->setVisible (show);
     if (! show) { scWarning.setVisible (false); dynArea = {}; }
 

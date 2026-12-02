@@ -155,6 +155,7 @@ private:
     std::array<std::array<float, kHistory>, kNumBands> dynHistory {};
     int historyPos = 0;
     void drawDynamicTrace (juce::Graphics&);
+    void drawDynamicHelp (juce::Graphics&);
 
     std::array<bool, kNumBands> selected {};
     int primary = -1, hovered = -1, hoveredPeak = -1;

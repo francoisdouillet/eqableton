@@ -26,7 +26,8 @@ private:
     juce::Rectangle<int> dynArea;
     juce::Label title, scWarning;
     juce::ToggleButton onBtn, dynOnBtn;
-    juce::TextButton soloBtn, delBtn, scFilterBtn;
+    juce::TextButton soloBtn, delBtn, scFilterBtn, fitBtn;
+    float shownLevel = -200.0f;
     void showDetectorFilter();
     ShapeSelector shapes;
     void updateAccent();                // the controls take the colour of the band's frequency
@@ -37,6 +38,7 @@ private:
     juce::Label lFreq, lGain, lQ, lDyn, lThr, lAtk, lRel;
 
     std::unique_ptr<BA> onAtt, dynOnAtt;
-    std::unique_ptr<CA> stereoAtt, detAtt, srcAtt;
+    std::unique_ptr<CA> stereoAtt;
+    std::unique_ptr<juce::ParameterAttachment> detAtt, srcAtt;   // a choice made by the user does more than set the parameter
     std::unique_ptr<SA> slopeAtt, freqAtt, gainAtt, qAtt, dynAtt, thrAtt, atkAtt, relAtt;
 };

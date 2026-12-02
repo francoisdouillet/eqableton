@@ -99,7 +99,8 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
 
         // ---- dynamic gain ----
         double dyn = 0.0;
-        if (s.dynOn && hasGain (type) && std::abs (s.dynRangeDb) > 0.05)
+        detecting = s.dynOn && hasGain (type);
+        if (detecting)
         {
             detector.setTimes (s.attackMs, s.releaseMs);
             detector.setRms (s.rms);
@@ -121,7 +122,7 @@ void EQBand::process (const BandSettings& s, float* l, float* r, int len, double
                 for (int i = 0; i < len; ++i)
                     detector.push (detectorInput (cur.mode, stereo, l[i], stereo ? r[i] : l[i]));
             }
-            dyn = detector.gainOffsetDb (s.dynRangeDb, s.dynThresholdDb);
+            if (std::abs (s.dynRangeDb) > 0.05) dyn = detector.gainOffsetDb (s.dynRangeDb, s.dynThresholdDb);
         }
         else
         {

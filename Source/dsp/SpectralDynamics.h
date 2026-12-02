@@ -48,6 +48,9 @@ public:
     std::array<std::atomic<float>, displayPoints> displayGainDb {};
     static double displayFreq (int i) { return 20.0 * std::pow (1000.0, i / (double) (displayPoints - 1)); }
 
+    // Loudest level (dBFS) each band reads inside its region, for the threshold (-200 = none)
+    std::array<std::atomic<float>, maxBands> levelDb {};
+
 private:
     void processFrame (const std::array<Band, maxBands>& bands);
     double weight (const Band& b, double f) const;

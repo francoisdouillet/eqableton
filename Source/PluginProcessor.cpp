@@ -15,6 +15,9 @@ PrismEQProcessor::PrismEQProcessor()
         bp[(size_t) b].attach (apvts, b);
         dynGainDb[(size_t) b].store (0.0f);
         dynHoldDb[(size_t) b].store (0.0f);
+        detPeakDb[(size_t) b].store (-200.0f);
+        detFitDb[(size_t) b].store (-200.0f);
+        detHeardAt[(size_t) b] = overAt[(size_t) b] = -1000;
     }
     outGain      = apvts.getRawParameterValue ("output");
     inGain       = apvts.getRawParameterValue ("input");
@@ -210,6 +213,7 @@ void PrismEQProcessor::timerCallback()
     }
     autoGainDb.store (computeAutoGainDb (bp, gainScale->load() * 0.01f, currentSampleRate.load()));
     ++ticks;
+    updateDynamicHelper();
     updatePhaseEngine (false);
     // the cross engine keeps running 0.5 s after its last use, so its fade-out can finish
     if (crossActive.load() && ticks - lastCrossAt > 10 && pubMode.load() != 0)
@@ -449,6 +453,12 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
         if (scL != nullptr) scDelay.process (sc, scR != nullptr ? 2 : 1, n, activeFirLatency);
         if (scR == nullptr) scR = scL;
     }
+    if (scL != nullptr)
+    {
+        const float pk = jmax (FloatVectorOperations::findMaximum (scL, n), -FloatVectorOperations::findMinimum (scL, n),
+                               FloatVectorOperations::findMaximum (scR, n), -FloatVectorOperations::findMinimum (scR, n));
+        if (pk > scPeak.load (std::memory_order_relaxed)) scPeak.store (pk, std::memory_order_relaxed);
+    }
     if (scL != nullptr && analyzerActive.load()) pushAnalyzer (scFifo, scL, scR != scL ? scR : nullptr, n);
 
     // Input gain
@@ -485,6 +495,8 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
     const float scale = gainScale->load() * 0.01f;
     const double smoothA = 1.0 - std::exp (-(double) kSub / (sr * 0.015));
 
+    std::array<float, kNumBands> detLevel;
+    detLevel.fill (-200.0f);
     for (int start = 0; start < n; start += kSub)
     {
         const int len = jmin (kSub, n - start);
@@ -519,6 +531,7 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
             }
             bands[(size_t) b].process (s, L + start, R != nullptr ? R + start : nullptr, len, smoothA,
                                        scL != nullptr ? scL + start : nullptr, scR != nullptr ? scR + start : nullptr);
+            if (s.dynOn) detLevel[(size_t) b] = jmax (detLevel[(size_t) b], (float) bands[(size_t) b].currentDetectorDb());
         }
     }
     for (int b = 0; b < kNumBands; ++b)
@@ -552,6 +565,15 @@ void PrismEQProcessor::processChunk (AudioBuffer<float>& buffer, float* scL, flo
             sb.external = p.src->load() > 0.5f;
         }
         spectral.process (L, R, scL, scR, n, specBands);
+    }
+
+    // detector levels, for the threshold meter and the automatic threshold
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        float lv = detLevel[(size_t) b];
+        if (activeSpectral && specBands[(size_t) b].active) lv = spectral.levelDb[(size_t) b].load (std::memory_order_relaxed);
+        for (auto* a : { &detPeakDb[(size_t) b], &detFitDb[(size_t) b] })
+            if (lv > a->load (std::memory_order_relaxed)) a->store (lv, std::memory_order_relaxed);
     }
 
     // Character: analog-style coloration of what the EQ changed. Reference = the input after the

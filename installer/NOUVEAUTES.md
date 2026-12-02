@@ -12,7 +12,8 @@ Déjà la version 1.0.0 ? Quittez votre logiciel de musique et installez celle-c
 - Dessiner la courbe voulue, presets, Annuler / Rétablir, comparaison A/B
 
 **Plus de possibilités**
-- EQ dynamique complet, avec sidechain et détection spectrale
+- EQ dynamique complet, avec détection spectrale
+- Sidechain en deux clics : « Dynamique », puis « Sidechain ». Le seuil se règle tout seul sur le kick
 - Pentes continues jusqu'à 96 dB/oct
 - Modes de phase Zéro latence, Naturelle et Linéaire
 - EQ Match : rapprocher l'équilibre d'une piste de celui d'une référence

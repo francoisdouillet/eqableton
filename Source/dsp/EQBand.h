@@ -50,6 +50,9 @@ public:
     // Current dynamic gain offset in dB (for the GUI).
     double currentDynamicDb() const { return cur.bypass ? 0.0 : designedDyn; }
 
+    // Level the detector reads right now (dBFS), -200 when the band is not dynamic.
+    double currentDetectorDb() const { return detecting && ! cur.bypass ? detector.levelDb() : -200.0; }
+
 private:
     // A filter instance: coefficients + per-channel state + routing.
     // bypass = identity (used to fade a band in or out).
@@ -72,6 +75,7 @@ private:
     Slot cur, old;
     double fade = 1.0;            // 0 -> 1 during a crossfade from old to cur
     DynamicDetector detector;
+    bool detecting = false;
     double freq = 1000, gain = 0, q = 1, designedDyn = 0;
     int type = -1, layout = -1;   // layout: see slopeLayout()
     double slope = 12;

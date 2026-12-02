@@ -117,7 +117,17 @@ void SpectralDynamics::processFrame (const std::array<Band, maxBands>& bands)
     {
         const auto& b = bands[(size_t) bi];
         auto& e = env[(size_t) bi];
-        if (! b.active) { std::fill (e.begin(), e.end(), -200.0f); continue; }
+        // an external band with no sidechain connected stays static, like in the classic mode
+        if (! b.active || (b.external && ! haveSc))
+        {
+            std::fill (e.begin(), e.end(), -200.0f);
+            levelDb[(size_t) bi].store (-200.0f);
+            continue;
+        }
+        const double reach = b.type == Bell ? std::exp (std::asinh (1.0 / (2.0 * b.q))) : 1.0;
+        const double fLo = b.type == HighShelf ? b.freq : b.type == Bell ? b.freq / reach : 0.0;
+        const double fHi = b.type == LowShelf ? b.freq : b.type == Bell ? b.freq * reach : 1.0e9;
+        float loudest = -200.0f;
         const double atk = std::exp (-frameSec / std::max (1e-4, b.attackMs * 0.001));
         const double rel = std::exp (-frameSec / std::max (1e-4, b.releaseMs * 0.001));
         const auto& src = (b.external && haveSc) ? levelSc : level;
@@ -126,11 +136,13 @@ void SpectralDynamics::processFrame (const std::array<Band, maxBands>& bands)
             const double lvl = src[(size_t) k];
             float& ek = e[(size_t) k];
             ek = (float) (lvl > ek ? atk * ek + (1.0 - atk) * lvl : rel * ek + (1.0 - rel) * lvl);
+            if (const double f = k * sr / N; f >= fLo * 0.98 && f <= fHi * 1.02) loudest = std::max (loudest, ek);
             const double over = std::max (0.0, (double) ek - b.thresholdDb);
             if (over <= 0.0) continue;
             const double w = weight (b, k * sr / N);
             gainDb[(size_t) k] += w * std::copysign (std::min (std::abs (b.rangeDb), over * b.intensity), b.rangeDb);
         }
+        levelDb[(size_t) bi].store (loudest);
     }
 
     // smooth the gain curve across neighbouring bins (avoids isolated flickering bins)

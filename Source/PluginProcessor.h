@@ -133,6 +133,18 @@ public:
     bool isSpectralActive() const  { return pubSpectral.load(); }
     eq::SpectralDynamics spectral;   // public for the GUI (reads displayGainDb only)
 
+    // ---- Dynamic bands that work from the first click (message thread, DynamicHelper.cpp) ----
+    void dynamicTurnedOn (int band);               // the user switched "Dynamique" on
+    void chooseSource (int band, bool sidechain);  // the user picked what triggers the band
+    void chooseDetection (int band, int detection);
+    void fitThreshold (int band);                  // set the threshold from the next 2.5 s of sound
+    enum class DynamicState { off, ok, noRange, noSidechain, silentSidechain, fitting, belowThreshold };
+    DynamicState dynamicState (int band) const;    // why a dynamic band does nothing, if it does nothing
+    bool sidechainHeard() const { return ticks - scHeardAt < 60; }      // sound within the last 3 s
+    bool listensToEverything (int band) const;
+    // Highest level (dBFS) read by the detector of each band since the GUI last asked (exchange (-200))
+    std::array<std::atomic<float>, kNumBands> detPeakDb;
+
     // ---- Other instances of the project (message thread) ----
     juce::SharedResourcePointer<InstanceHub> hub;
     // Name shown to the other instances: the one typed by the user (saved with the project), else the
@@ -145,6 +157,16 @@ public:
     eq::CollisionMeter::Levels sharedLevels() const;
 
 private:
+    void setPlain (int band, const char* name, float value);
+    void updateDetectorZone (int band);
+    void updateDynamicHelper();
+    struct Fit { int ticksLeft = 0, listening = 0; float peakDb = -200.0f, thresholdAtStart = 0.0f; };
+    std::array<Fit, kNumBands> fits {};
+    std::array<std::atomic<float>, kNumBands> detFitDb;       // like detPeakDb, read by the threshold fitting
+    std::atomic<float> scPeak { 0.0f };
+    int scHeardAt = -1000;
+    std::array<int, kNumBands> detHeardAt {}, overAt {};
+
     juce::String automaticName() const;
     int instanceNumber = 0;
     juce::String trackName;                              // guarded by trackNameLock (hosts may set it from any thread)

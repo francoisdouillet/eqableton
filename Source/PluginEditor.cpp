@@ -157,7 +157,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p, PrismEQEditor* host)
     if (hostEditor != nullptr)      // sized and scaled by the window it is in
     {
         enlargeBtn.setVisible (false);
-        startTimerHz (10);
+        startTimerHz (20);
         return;
     }
 
@@ -194,7 +194,7 @@ PrismEQEditor::PrismEQEditor (PrismEQProcessor& p, PrismEQEditor* host)
             display.setMatchProposal (eq::fitSketch (c, 6));
         }
     });
-    startTimerHz (10);
+    startTimerHz (20);
 }
 
 PrismEQEditor::~PrismEQEditor()

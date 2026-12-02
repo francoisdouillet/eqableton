@@ -455,6 +455,32 @@ void EQDisplay::drawPeaks (Graphics& g)
     }
 }
 
+// The selected band is dynamic but nothing moves: say why, and what to do.
+void EQDisplay::drawDynamicHelp (Graphics& g)
+{
+    if (primary < 0 || sketchMode || draggingNodes) return;
+    using S = PrismEQProcessor::DynamicState;
+    const char* t = nullptr;
+    switch (proc.dynamicState (primary))
+    {
+        case S::noRange:         t = "La Plage est à 0 dB : la bande ne peut pas bouger. Baissez la Plage, par exemple à -6 dB."; break;
+        case S::noSidechain:     t = "Aucun sidechain branché. Dans Ableton, choisissez la piste du kick dans la section Sidechain du plugin."; break;
+        case S::silentSidechain: t = "Aucun son n'arrive du sidechain. Lancez la lecture, et vérifiez la piste choisie dans Ableton."; break;
+        case S::fitting:         t = "Calage du seuil : laissez jouer quelques secondes…"; break;
+        case S::belowThreshold:  t = "Le son reste sous le Seuil : baissez-le, ou cliquez sur Caler."; break;
+        case S::off: case S::ok: return;
+    }
+    const Font f (FontOptions (13.0f, Font::bold));
+    const String s = String (primary + 1) + "  " + u8 (t);
+    const float w = jmin (plot.getWidth() - 40.0f, GlyphArrangement::getStringWidth (f, s) + 28.0f);
+    const Rectangle<float> box (plot.getCentreX() - w * 0.5f, plot.getBottom() - 122.0f, w, 26.0f);      // above the correction trace
+    g.setColour (kAccent);
+    g.fillRoundedRectangle (box, 8.0f);
+    g.setColour (kInk);
+    g.setFont (f);
+    g.drawFittedText (s, box.toNearestInt().reduced (10, 0), Justification::centred, 1, 0.7f);
+}
+
 // Scrolling trace (last 5 s) of the dynamic correction of every dynamic band, in its colour:
 // shows what the threshold / sidechain actually does (each kick or bass note = a dip).
 void EQDisplay::drawDynamicTrace (Graphics& g)
@@ -781,8 +807,7 @@ void EQDisplay::showBandMenu (int b)
         {
             const bool turnOn = self.proc.bp[(size_t) b].dynOn->load() < 0.5f;
             self.setParam (b, "dynon", turnOn ? 1.0f : 0.0f);
-            // a dynamic band needs a range to do anything: give it a sensible default
-            if (turnOn && std::abs (self.proc.bp[(size_t) b].dyn->load()) < 0.05f) self.setParam (b, "dyn", -6.0f);
+            if (turnOn) self.proc.dynamicTurnedOn (b);
         }
         self.repaint();
     });
@@ -1540,7 +1565,7 @@ void EQDisplay::paint (Graphics& g)
 
         // dynamic band with a manual detector filter: show what the detector listens to (orange dots)
         const auto& bpar = proc.bp[(size_t) b];
-        if (focus && on && bpar.dynOn->load() > 0.5f && bpar.scAuto->load() < 0.5f)
+        if (focus && on && bpar.dynOn->load() > 0.5f && bpar.scAuto->load() < 0.5f && ! proc.listensToEverything (b))
         {
             const double sr = proc.currentSampleRate.load();
             const auto det = eq::design (eq::BandPass, bpar.scFreq->load(), 0.0, bpar.scQ->load(), eq::kSlope12, sr);
@@ -1710,6 +1735,7 @@ void EQDisplay::paint (Graphics& g)
     if (! draggingNodes && ! lassoActive && ! sketchMode) drawPeaks (g);
     drawDynamicTrace (g);
     drawTracksFront (g);
+    drawDynamicHelp (g);
     drawSketch (g);
     drawMatchProposal (g);
 

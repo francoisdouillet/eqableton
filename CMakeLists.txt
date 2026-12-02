@@ -39,6 +39,7 @@ juce_add_plugin(PrismEQ
 
 set(PRISMEQ_SOURCES
     Source/PluginProcessor.cpp
+    Source/DynamicHelper.cpp
     Source/PluginEditor.cpp
     Source/Parameters.cpp
     Source/PresetManager.cpp

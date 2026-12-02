@@ -70,6 +70,16 @@ void PrismLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h
         g.strokePath (val, PathStrokeType (5.0f, PathStrokeType::curved, PathStrokeType::rounded));
     }
 
+    // live level (threshold knob): a thin white arc that moves with the sound
+    if (const float level = (float) s.getProperties().getWithDefault ("level", -1.0); level > 0.0f)
+    {
+        Path lv;
+        const float lr = radius - 8.6f;
+        lv.addCentredArc (c.x, c.y, lr, lr, 0.0f, a0, a0 + jmin (1.0f, level) * (a1 - a0), true);
+        g.setColour (Colours::white.withAlpha (a0 + level * (a1 - a0) > ang ? 1.0f : 0.5f));      // bright above the threshold
+        g.strokePath (lv, PathStrokeType (2.4f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+
     const Point<float> p1 = c.getPointOnCircumference (kr * 0.45f, ang), p2 = c.getPointOnCircumference (kr * 0.88f, ang);
     Path pointer;
     pointer.addLineSegment ({ p1, p2 }, 0.1f);
