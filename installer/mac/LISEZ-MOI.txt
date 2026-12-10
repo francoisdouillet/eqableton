@@ -43,6 +43,8 @@ Effets Audio Units > Prism Audio > PrismEQ.
 
 UTILISATION RAPIDE
 ------------------
+Le mode d'emploi complet est dans le plugin : bouton « ? » en haut à droite.
+
   - Attraper la courbe et tirer : créer une bande
   - Glisser un point            : régler fréquence et volume
   - Molette (ou 2 doigts sur le trackpad) : largeur de la bande (Q)

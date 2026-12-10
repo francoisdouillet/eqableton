@@ -17,3 +17,4 @@ PrismEQ pour Windows - Installation
 Utilisation : attraper la courbe et tirer pour créer une bande, glisser les points,
 molette pour la largeur (Q), Maj + molette pour la pente, clic droit pour les options.
 Bouton « Pistes » : voir et régler les PrismEQ des autres pistes.
+Le mode d'emploi complet est dans le plugin : bouton « ? » en haut à droite.

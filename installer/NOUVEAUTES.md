@@ -1,7 +1,13 @@
-**Mac** : téléchargez `PrismEQ-macOS.zip`, double-cliquez dessus, puis suivez `LISEZ-MOI.txt`.
-**Windows** : téléchargez `PrismEQ-Windows.zip` et suivez `LISEZ-MOI.txt`.
+**Mac** : téléchargez **[PrismEQ-macOS.zip](https://github.com/francoisdouillet/eqableton/releases/latest/download/PrismEQ-macOS.zip)**, double-cliquez dessus, puis sur « Installer PrismEQ.pkg ». Le guide est dans `LISEZ-MOI.txt`.
+**Windows** : téléchargez **[PrismEQ-Windows.zip](https://github.com/francoisdouillet/eqableton/releases/latest/download/PrismEQ-Windows.zip)** et suivez `LISEZ-MOI.txt`.
 
-Déjà la version 1.0.0 ? Quittez votre logiciel de musique et installez celle-ci par-dessus. Vos projets s'ouvrent avec leurs réglages.
+Les fichiers « Source code » plus bas ne contiennent pas l'installateur : ne les prenez pas.
+
+Déjà une version précédente ? Quittez votre logiciel de musique et installez celle-ci par-dessus. Vos projets s'ouvrent avec leurs réglages.
+
+## Nouveautés de la 1.1.1
+
+- **Mode d'emploi complet dans le plugin** : bouton « ? » ou touche F1, avec une recherche. Il est aussi [lisible en ligne](https://github.com/francoisdouillet/eqableton/blob/main/docs/mode-emploi.md).
 
 ## Nouveautés de la 1.1.0
 

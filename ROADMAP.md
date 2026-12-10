@@ -20,7 +20,7 @@ Légende : ✅ fait et vérifié par le banc de test · 🟡 partiel · ❌ abse
 | 9 | Natural Phase / Linear Phase | P2 | ✅ 👂 | 189/189 tests ; écoute et compensation de latence dans Ableton à valider |
 | 10 | EQ Sketch, Spectral Dynamics, EQ Match, coloration | P2/P3 | 🟡 | EQ Sketch, EQ Match faits ; Spectral Dynamics et coloration (Caractère) faits, 👂 écoute à valider |
 | 11 | Multi-instances | P3 | 🟡 | Liste, réglage à distance et collisions faits (👂 à valider dans Ableton) ; EQ Match avec une autre instance à venir |
-| 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.1.0 ; pas d'installateur Windows |
+| 12 | Livraison (Release, installateur, docs, tests) | P0 | 🟡 | Installateur Mac .pkg + zips GitHub v1.1.1, liens directs en haut du README ; pas d'installateur Windows |
 
 ## Architecture (section 2.2 du cahier des charges)
 
@@ -329,3 +329,4 @@ Corrigé le 02/12/2026 : clic rare au passage en phase linéaire (ou naturelle) 
 - 02/12/2026 — Version 1.1.0 : notices et page de téléchargement mises à jour.
 - Sidechain utilisable en deux clics (défaut signalé par l'utilisateur), inclus dans la 1.1.0.
 - Mode d'emploi complet dans le plugin (après la 1.1.0).
+- Version 1.1.1 : mode d'emploi intégré ; liens de téléchargement directs en haut de la page GitHub (un ami ne trouvait pas l'installateur Mac).

@@ -1,5 +1,15 @@
 # PrismEQ
 
+## ⬇️ Télécharger
+
+| | |
+|---|---|
+| **Mac** | **[PrismEQ-macOS.zip](https://github.com/francoisdouillet/eqableton/releases/latest/download/PrismEQ-macOS.zip)** : double-cliquez dessus, puis sur « Installer PrismEQ.pkg » |
+| **Windows** | **[PrismEQ-Windows.zip](https://github.com/francoisdouillet/eqableton/releases/latest/download/PrismEQ-Windows.zip)** : suivez le fichier LISEZ-MOI.txt |
+
+Ces liens donnent toujours la dernière version. Le bouton vert « Code » et les fichiers « Source code » de cette page ne
+contiennent **pas** l'installateur : ils servent seulement à compiler le plugin soi-même.
+
 Égaliseur paramétrique 24 bandes : EQ dynamique et spectral, placement stéréo par bande (L/R/Mid/Side),
 pentes continues jusqu'à 96 dB/oct, modes de phase, EQ Match, collisions entre pistes, analyseur de spectre.
 Formats : **VST3** (Windows/Mac), **AU** (Mac : Logic, GarageBand), **Standalone**.
